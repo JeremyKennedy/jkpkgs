@@ -1,11 +1,34 @@
 {
   "comment": "Upstream provenance for every OpenChamber patch in the queue. `relationship` says what an upstream release would mean for this patch: same (we shipped this change, or upstream did), alternative (upstream shipped a different design for the same need, so the patch needs reconciling rather than porting), partial (upstream took part of it), pending (a PR or issue is open and nothing has shipped), none (local only, no upstream counterpart). `mergedAs` is the merge commit when one exists. `intent` says what the patch deserves upstream: bugfix (a broken thing upstream owns), feature, personal (stays local), testing (wants more use before deciding) or declined (the maintainer refused it). `since` is the date this record was last checked. Update this file whenever a patch is added, dropped or re-expressed; scripts/openchamber-upstream.sh fails when a queued patch has no record here. `follows` lists the earlier patches whose own lines this patch rewrites; scripts/assert-openchamber-patch-overlap.mjs fails a patch that rewrites another patch's lines without listing it. `retired` records patches that left the queue: same (upstream carries it, with the pr and mergedAs) or alternative (upstream shipped another design), with the content evidence in the note.",
   "patches": {
+    "attention-row-parity": {
+      "relationship": "none",
+      "intent": "bugfix",
+      "follows": [
+        "instance-attention",
+        "tray-instances"
+      ],
+      "note": "The attention popover built another instance's rows with its own rule: it read only the wire parentID, so an operator child whose parent link lives in metadata, sitting in a /tmp/opencode worktree, was listed from cedar although navi's own sidebar and popover hid it. Both paths now call the sidebar's row rule with each instance's own data, and a failed or partial read shows sessions rather than hiding them. Builds on instance-attention, so it goes upstream with it.",
+      "since": "2026-11-26"
+    },
+    "catalog-refresh-in-use": {
+      "relationship": "pending",
+      "intent": "bugfix",
+      "issue": 7541,
+      "note": "Every running OpenCode location announces a config change, and the catalog refresh re-read agents, commands, providers and directory config for each one, so an OpenCode restart during the refresh booted every announcing location again. The refresh now reads only directories in use (current, viewed, bootstrap demand, active project, settings, the Projects page selection and the chats root) and invalidates the caches of the rest and marks their stores stale, so opening one re-reads it. Upstream's sync-catalog-refresh.ts is unchanged at e69cbb8. Also part of #7494. No upstream PR yet.",
+      "since": "2026-11-26"
+    },
     "chat-width-80": {
       "relationship": "none",
       "intent": "personal",
       "note": "A fourth chat width, Extra wide (80rem), between Wider and Full. Upstream owns the setting now (default/wider/full, migrated in v29); this re-expresses the 80rem level on top of it. Kept indefinitely by Jeremy's choice.",
       "since": "2026-11-26"
+    },
+    "choice-ratings": {
+      "relationship": "none",
+      "intent": "personal",
+      "note": "A Choice option in a UI block carries score, risk and value, drawn as the rated question tool's options are, and a unique top score is marked recommended. A page an agent asks on must rate every option or it goes back to the agent. Local only: upstream has no ratings on the question tool either; Shared's question-ratings plugin supplies those.",
+      "since": "2026-11-29"
     },
     "codex-quota-login-renewal": {
       "relationship": "pending",
@@ -76,6 +99,14 @@
       "note": "Cross-instance attention: desktop and mobile poll the saved hosts and the app's own server and show one merged, ordered list of sessions that need the user. Nothing like it is upstream at e69cbb8. Kept: Jeremy will upstream it once he is happy with it. Folds in its fixes, which go upstream with it: the drawer applied this instance's folder rule to a saved host's sessions; a host switch cleared the session list so the instance on screen published no rows; a question tool call that ends in error sends no settlement, so both halves check a pending form against OpenCode's own form list (settleGlobalBlockingRequest lives here now, ahead of every patch that calls it); and a click in the attention dialog opens the clicked session after the host switch lands instead of the one last open there.",
       "since": "2026-11-26"
     },
+    "lane-colours": {
+      "relationship": "pending",
+      "intent": "bugfix",
+      "pr": 7725,
+      "issue": 7724,
+      "note": "The run page's lanes drew a waiting permission red, a waiting question in the sidebar's running blue and a working lane in the waiting amber, against multirun's documented rule that these match the sidebar; the overview's waiting rows had the same red and blue. Waiting requests now take the warning colour and a working lane the running blue, with LaneStatusIcon.test.tsx failing on the old colours. Bug #7724, PR #7725; the patch is byte-identical to the PR's commit.",
+      "since": "2026-11-27"
+    },
     "pdf-viewer-zoom": {
       "relationship": "pending",
       "intent": "feature",
@@ -136,23 +167,6 @@
       "note": "The desktop tray showed whichever window last pushed a snapshot, kept a closed window's rows, and answered Allow/Deny through the main window's instance. Main now keeps one snapshot per window, groups the menu by instance and routes every row to the window that supplied it. Also: an empty snapshot while a host switch loads, stale-runtime events dropped from global stores, a loaded directory's requests win over the global index, the tray and sidebar share one row rule, and revoking a desktop-local client from a remote window no longer touches this machine. On e69cbb8 the dock count keeps #7637's rule that a pinned chat listed in a shown pin section has a row with Chats hidden. Upstream plan: the bug fixes as a PR, the per-instance grouping as a feature request first.",
       "since": "2026-11-26"
     },
-    "attention-row-parity": {
-      "relationship": "none",
-      "intent": "bugfix",
-      "follows": [
-        "instance-attention",
-        "tray-instances"
-      ],
-      "note": "The attention popover built another instance's rows with its own rule: it read only the wire parentID, so an operator child whose parent link lives in metadata, sitting in a /tmp/opencode worktree, was listed from cedar although navi's own sidebar and popover hid it. Both paths now call the sidebar's row rule with each instance's own data, and a failed or partial read shows sessions rather than hiding them. Builds on instance-attention, so it goes upstream with it.",
-      "since": "2026-11-26"
-    },
-    "catalog-refresh-in-use": {
-      "relationship": "pending",
-      "intent": "bugfix",
-      "issue": 7541,
-      "note": "Every running OpenCode location announces a config change, and the catalog refresh re-read agents, commands, providers and directory config for each one, so an OpenCode restart during the refresh booted every announcing location again. The refresh now reads only directories in use (current, viewed, bootstrap demand, active project, settings, the Projects page selection and the chats root) and invalidates the caches of the rest and marks their stores stale, so opening one re-reads it. Upstream's sync-catalog-refresh.ts is unchanged at e69cbb8. Also part of #7494. No upstream PR yet.",
-      "since": "2026-11-26"
-    },
     "waiting-shortcut": {
       "relationship": "pending",
       "intent": "feature",
@@ -160,14 +174,6 @@
       "note": "The second app-icon quick action accepted feature request #6554 asked for (New session landed in #6566): Waiting on me opens openchamber://sessions?filter=attention, the link the iOS widget's attention entry already used, and the phone's session list now honours it by focusing on a section built from the sidebar's Waiting on me template (needs an answer or unread), with a chip that shows every session again. Written against plain e84d59b with no local patch underneath; upstream's check:changed passes on that branch. Android and shared UI ran here; the iOS quick action is written like New session's but not run (no Xcode). PR #7674 is open, sent after one day of use on a phone at Jeremy's call, with an Android emulator run, the instrumented launcher test and visual evidence; iOS is marked not run.",
       "since": "2026-11-26",
       "pr": 7674
-    },
-    "lane-colours": {
-      "relationship": "pending",
-      "intent": "bugfix",
-      "pr": 7725,
-      "issue": 7724,
-      "note": "The run page's lanes drew a waiting permission red, a waiting question in the sidebar's running blue and a working lane in the waiting amber, against multirun's documented rule that these match the sidebar; the overview's waiting rows had the same red and blue. Waiting requests now take the warning colour and a working lane the running blue, with LaneStatusIcon.test.tsx failing on the old colours. Bug #7724, PR #7725; the patch is byte-identical to the PR's commit.",
-      "since": "2026-11-27"
     }
   },
   "candidates": [

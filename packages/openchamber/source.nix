@@ -99,6 +99,11 @@ let
       # The question card, and the mark that tells a question line from a
       # collapsed quote.
       ./patches/question-cards.patch
+      # A waiting form's Choice options carry score, risk and value, shown as
+      # the rated question tool's do, and a unique top score is marked
+      # recommended. A page an agent asks on must rate every option, or it goes
+      # back to the agent, as the question tool's fold marks them.
+      ./patches/choice-ratings.patch
       # The reference picker's search across every repository under a
       # project folder, for Gitea and Forgejo.
       ./patches/gitea-references-across.patch
