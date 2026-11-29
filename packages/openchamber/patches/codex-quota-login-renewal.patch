@@ -1,0 +1,802 @@
+diff --git a/packages/vscode/src/opencodeAuth.ts b/packages/vscode/src/opencodeAuth.ts
+index 6af250eeb..04bfd7409 100644
+--- a/packages/vscode/src/opencodeAuth.ts
++++ b/packages/vscode/src/opencodeAuth.ts
+@@ -1,4 +1,5 @@
+-import { openCodeCredentialSource as fromConnection, type CredentialSource } from '../../web/server/lib/opencode/auth.js';
++import type { CredentialCreateInput, CredentialEntry } from '@opencode/client';
++import { openCodeCredentialSource as fromConnection, type CredentialSource, type OAuthCreateInput, type OAuthEntry } from '../../web/server/lib/opencode/auth.js';
+ import { checkOpenCodeDirectoryTrust, openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
+ 
+ export {
+@@ -6,6 +7,7 @@ export {
+   getProviderAuth,
+   readOpenCodeCredentials,
+ } from '../../web/server/lib/opencode/auth.js';
++export { renewedLoginAccess } from '../../web/server/lib/opencode/login-exchange.js';
+ 
+ export const openCodeCredentialSource = (
+   manager: {
+@@ -26,8 +28,23 @@ export const openCodeCredentialSource = (
+       getDefaultDirectory: () => defaultDirectory,
+     });
+   };
++  function create(input: OAuthCreateInput): Promise<OAuthEntry>;
++  function create(input: CredentialCreateInput): Promise<CredentialEntry>;
++  function create(input: CredentialCreateInput | OAuthCreateInput): Promise<CredentialEntry> {
++    const target = connected();
++    if (!target.create) throw new Error('This OpenCode connection cannot write a login');
++    if (input.value.type !== 'oauth') return target.create(input);
++    const { metadata, ...value } = input.value;
++    return target.create({ ...input, value: metadata === undefined ? value : { ...value, metadata } });
++  }
+   return {
+     list: async () => connected().list(),
++    create,
++    remove: async (credentialID) => {
++      const target = connected();
++      if (!target.remove) throw new Error('This OpenCode connection cannot write a login');
++      return target.remove(credentialID);
++    },
+     listEnvironmentKeys: async () => {
+       const directory = manager.getWorkingDirectory() || null;
+       if (directory && await checkOpenCodeDirectoryTrust(directory, { path: '/api/integration', trust })) {
+diff --git a/packages/vscode/src/quotaProviders.test.ts b/packages/vscode/src/quotaProviders.test.ts
+index 3ba2f5642..820c91777 100644
+--- a/packages/vscode/src/quotaProviders.test.ts
++++ b/packages/vscode/src/quotaProviders.test.ts
+@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
+ import fs from 'node:fs';
+ import os from 'node:os';
+ import path from 'node:path';
+-import type { CredentialEntry } from '@opencode/client';
++import type { CredentialCreateInput, CredentialEntry } from '@opencode/client';
++import type { OAuthCreateInput, OAuthEntry } from '../../web/server/lib/opencode/auth.js';
+ 
+ import { configureOpenCodeCredentials } from './opencodeAuth';
+ 
+@@ -1365,6 +1366,7 @@ describe('Codex quota provider (VS Code parity)', () => {
+   afterEach(() => {
+     delete process.env.CODEX_HOME;
+     fs.rmSync(codexHome, { recursive: true, force: true });
++    configureOpenCodeCredentials({ list: async () => baseCredentialList() });
+   });
+ 
+   for (const { balance, unlimited, expected } of [
+@@ -1405,6 +1407,48 @@ describe('Codex quota provider (VS Code parity)', () => {
+     assert.equal(expired.error, 'Session expired \u2014 please re-authenticate with OpenAI');
+   });
+ 
++  test('renews the stored login through OpenCode and retries with the new token', async () => {
++    const stored: CredentialEntry = {
++      id: 'cred_openai', integrationID: 'openai', label: 'default', active: true,
++      value: { type: 'oauth', methodID: 'chatgpt-headless', access: 'test-token', refresh: 'rt', expires: 1, metadata: {} },
++    };
++    const removed: string[] = [];
++    function create(input: OAuthCreateInput): Promise<OAuthEntry>;
++    function create(input: CredentialCreateInput): Promise<CredentialEntry>;
++    async function create(input: CredentialCreateInput | OAuthCreateInput): Promise<CredentialEntry> {
++      if (input.value.type !== 'oauth') throw new Error('Only a login is created here');
++      return {
++        id: 'cred_openai_new',
++        integrationID: input.integrationID,
++        label: input.label ?? 'default',
++        active: true,
++        value: { ...input.value, metadata: input.value.metadata ?? {} },
++      };
++    }
++    configureOpenCodeCredentials({
++      list: async () => [stored],
++      create,
++      remove: async (credentialID) => { removed.push(credentialID); },
++    });
++    const sent: string[] = [];
++    stubFetchReturning(async (url, init) => {
++      if (url === 'https://auth.openai.com/oauth/token') {
++        return Response.json({ access_token: 'fresh-token', refresh_token: 'rt2', expires_in: 3600 });
++      }
++      const authorization = new Headers(init?.headers).get('Authorization') ?? '';
++      sent.push(authorization);
++      if (authorization === 'Bearer test-token') return mockResponse({}, { ok: false, status: 401 });
++      return mockResponse({ rate_limit: { primary_window: { used_percent: 12, limit_window_seconds: 18000 } } });
++    });
++
++    const result = await fetchQuotaForProvider('codex');
++
++    assert.equal(result.ok, true);
++    assert.equal(result.usage?.windows['5h']?.usedPercent, 12);
++    assert.deepEqual(sent, ['Bearer test-token', 'Bearer fresh-token']);
++    assert.deepEqual(removed, ['cred_openai']);
++  });
++
+   describe('through the Codex CLI sign-in', () => {
+     const REFUSED = { error: { type: 'rejected_by_access_enforcement', code: 'no_matching_rule' } };
+     const CLI_USAGE = { email: 'cli@example.com', rate_limit: { primary_window: { used_percent: 42, limit_window_seconds: 18000 } } };
+diff --git a/packages/vscode/src/quotaProviders.ts b/packages/vscode/src/quotaProviders.ts
+index ac82670c3..7fa748215 100644
+--- a/packages/vscode/src/quotaProviders.ts
++++ b/packages/vscode/src/quotaProviders.ts
+@@ -6,7 +6,7 @@ import { fetchOpenCodeGoUsage, isOpenCodeGoKeyRefusal, OPENCODE_GO_KEY_EXPIRED,
+ import { fetchOpenCodeZenUsage, type OpenCodeZenCredential } from '../../web/server/lib/quota/providers/opencode-zen.js';
+ import { fetchMistralUsage } from '../../web/server/lib/quota/providers/mistral-billing.js';
+ import { deleteLegacyOllamaCloudCredential, deleteLegacyOpenCodeGoCredential, readCredential } from './quotaCredentials';
+-import { readOpenCodeCredentials } from './opencodeAuth';
++import { readOpenCodeCredentials, renewedLoginAccess } from './opencodeAuth';
+ import { readConfig } from './opencodeConfig';
+ import { isRecord, toProviderEntity } from './opencode-config-v2';
+ import { fetchExeDevUsage } from './exeDevQuota';
+@@ -859,20 +859,20 @@ const fetchCodexQuota = async (): Promise<ProviderResult> => {
+   const entry = normalizeAuthEntry(getAuthEntry(auth, ['openai', 'codex', 'chatgpt'])) as Record<string, unknown> | null;
+   const accessToken = (entry?.access as string | undefined) ?? (entry?.token as string | undefined);
+   const accountId = entry?.accountId as string | undefined;
+-
+   if (!accessToken) return codexFailure('Not configured', false);
+-
+   try {
+-    const response = await requestCodexUsage(accessToken, accountId);
+-    if (response.ok) return codexUsageResult(await codexUsagePayloadOf(response));
+-    if (response.status !== 401) return codexFailure(`API error: ${response.status}`);
+-
+-    const body = codexErrorBodySchema.safeParse(await response.json().catch(unlessTimedOut));
+-    if (!body.success || body.data.error.type !== 'rejected_by_access_enforcement') {
+-      return codexFailure('Session expired \u2014 please re-authenticate with OpenAI');
++    let response = await requestCodexUsage(accessToken, accountId);
++    if (response.status === 401) {
++      const body = codexErrorBodySchema.safeParse(await response.json().catch(unlessTimedOut));
++      if (body.success && body.data.error.type === 'rejected_by_access_enforcement') {
++        return await codexUsageFromCli()
++          ?? codexFailure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
++      }
++      const renewed = entry?.type === 'oauth' ? await renewedLoginAccess(['openai', 'codex', 'chatgpt']) : null;
++      if (renewed) response = await requestCodexUsage(renewed, accountId);
+     }
+-    return await codexUsageFromCli()
+-      ?? codexFailure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
++    if (response.ok) return codexUsageResult(await codexUsagePayloadOf(response));
++    return codexFailure(response.status === 401 ? 'Session expired \u2014 please re-authenticate with OpenAI' : `API error: ${response.status}`);
+   } catch (error) {
+     if (isUsageTimeout(error)) return codexFailure('Request timed out');
+     return codexFailure(error instanceof Error ? error.message : 'Request failed');
+diff --git a/packages/web/server/lib/opencode/DOCUMENTATION.md b/packages/web/server/lib/opencode/DOCUMENTATION.md
+index ed3f1df5b..62557e643 100644
+--- a/packages/web/server/lib/opencode/DOCUMENTATION.md
++++ b/packages/web/server/lib/opencode/DOCUMENTATION.md
+@@ -260,6 +260,7 @@ What stays outside this rule:
+ ## Entrypoints and structure
+ - `packages/web/server/lib/opencode/index.js`: public entrypoint (currently baseline placeholder).
+ - `packages/web/server/lib/opencode/auth.js`: provider authentication file operations.
++- `packages/web/server/lib/opencode/login-exchange.js`: the OpenAI issuer exchange for a stored login. `createLoginExchange` posts a refresh token to the endpoint of the login's method (the ChatGPT token endpoint with the login's own client id, or the legacy Codex endpoint with OpenAI's app client) and answers the replacement login; `renewStoredLogin` in `auth.js` writes it back, and `renewedLoginAccess` answers the first integration's renewed access token, or null when it has no login or the issuer refuses. Shared by the isolated-spaces login keeper and the Codex usage read.
+ - `packages/web/server/lib/opencode/project-start-command.js`: the project's start command (`commands.start`) that the web server and the VS Code extension host run in every worktree they create. OpenCode 2.x keeps it on its project record, so the reader asks the running OpenCode in the directory the worktree is requested from (the contributor trust prompt asks in the primary checkout, never inside the fork's checkout): `GET /api/location` names the project, whose ID 2.x derives from the origin remote and so differs from OpenChamber's root-commit worktree ID, and `GET /api/project` holds the record. A failed read runs no command and logs a warning; the worktree is still created. Wired once per runtime with `configureProjectStartCommandSource`, the way `auth.js` is.
+ - `packages/web/server/lib/opencode/auth-state-runtime.js`: managed OpenCode server auth password/header runtime.
+ - `packages/web/server/lib/opencode/routes.js`: OpenCode/provider settings and auth-related route registration.
+@@ -356,8 +357,7 @@ omitted fields. An unrecognized entry is written back exactly as stored.
+ Worktree placement must include ancestor configs above the repository and every checkout-local config. The Settings reader keeps its existing editable layers and write targets; broadening that reader would change unrelated configuration editing. The worktree reader shares `getFolderConfigPaths` with the other ancestor-aware readers and is used directly by both runtimes.
+ 
+ ## Public exports (auth.js)
+-`auth.js` is read-only. OpenCode 2.x owns every credential and, since 2.0.20,
+-hands them back over `GET /api/credential`, secrets included. OpenChamber needs
++`auth.js` reads every credential from OpenCode 2.x, which owns them and, since 2.0.20, hands them back over `GET /api/credential`, secrets included. The one write, `renewStoredLogin`, also goes through OpenCode's credential API rather than a file. OpenChamber needs
+ the raw credential for provider quota lookups, voice keys and routing, so
+ `readOpenCodeCredentials()` asks the running OpenCode, through the connection
+ `server/index.js` wires with `configureOpenCodeCredentials()`. Concurrent
+@@ -404,6 +404,8 @@ exists in OpenCode's store.
+   credential metadata, so quota providers can identify a Console sign-in
+   without carrying account names or emails.
+ - `getProviderAuth(providerId)`: that map's entry for one provider, or null.
++- `getStoredLogin(integrationID)`: the active OAuth login OpenCode holds for one integration, with its method, access token, end and metadata; null for a key or no credential.
++- `renewStoredLogin(integrationID, exchange)`: exchanges that login's refresh token through the given exchange and writes the replacement as a new active row, then removes the old one. A row changed during the exchange wins and the exchanged tokens are dropped; it throws when the credential source cannot write.
+ - `projectCredentialEntries(entries)`: the wire-to-legacy projection.
+ - `projectEnvironmentKeys(integrations, environment)`: variable values for the env connections OpenCode reports, by integration id.
+ 
+diff --git a/packages/web/server/lib/opencode/auth.ts b/packages/web/server/lib/opencode/auth.ts
+index f48e984d5..8335c9c6d 100644
+--- a/packages/web/server/lib/opencode/auth.ts
++++ b/packages/web/server/lib/opencode/auth.ts
+@@ -10,10 +10,10 @@ export type LegacyAuthEntry =
+ export type LegacyAuthFile = Record<string, LegacyAuthEntry>;
+ 
+ type Metadata = NonNullable<CredentialOAuth['metadata']>;
+-type OAuthCreateInput = Omit<CredentialCreateInput, 'value'> & {
++export type OAuthCreateInput = Omit<CredentialCreateInput, 'value'> & {
+   value: Omit<Extract<CredentialCreateInput['value'], { type: 'oauth' }>, 'metadata'> & { metadata?: Metadata | undefined };
+ };
+-type OAuthEntry = CredentialEntry & { value: CredentialOAuth };
++export type OAuthEntry = CredentialEntry & { value: CredentialOAuth };
+ interface CreateCredential {
+   (input: OAuthCreateInput): Promise<OAuthEntry>;
+   (input: CredentialCreateInput): Promise<CredentialEntry>;
+diff --git a/packages/web/server/lib/opencode/login-exchange.test.js b/packages/web/server/lib/opencode/login-exchange.test.js
+new file mode 100644
+index 000000000..424a6738d
+--- /dev/null
++++ b/packages/web/server/lib/opencode/login-exchange.test.js
+@@ -0,0 +1,83 @@
++import { describe, expect, it } from 'vitest';
++
++import { createLoginExchange, exchangeRequestOf, exchangedLoginOf } from './login-exchange.js';
++
++const NOW = Date.parse('2026-10-10T10:00:00.000Z');
++const REFRESH = 'rt-long-lived-of-the-host';
++const tokenSharing = { methodID: 'chatgpt-token-sharing', refresh: REFRESH, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct'] } };
++const legacy = { methodID: 'chatgpt-browser', refresh: REFRESH, metadata: { accountID: 'acct_old' } };
++const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
++
++describe('the issuer request of a login method', () => {
++  it('asks the ChatGPT token endpoint with the login\'s own client id and the API as the resource', () => {
++    expect(exchangeRequestOf(tokenSharing)).toEqual({
++      url: 'https://auth.openai.com/api/accounts/oauth/token',
++      body: { grant_type: 'refresh_token', client_id: 'client_1', refresh_token: REFRESH, resource: 'https://api.openai.com/v1' },
++    });
++  });
++
++  it('asks the legacy endpoint with OpenAI\'s app client for the two Codex logins', () => {
++    for (const methodID of ['chatgpt-browser', 'chatgpt-headless']) {
++      expect(exchangeRequestOf({ ...legacy, methodID })).toEqual({
++        url: 'https://auth.openai.com/oauth/token',
++        body: { grant_type: 'refresh_token', refresh_token: REFRESH, client_id: 'app_EMoamEEZ73f0CkXaXp7hrann' },
++      });
++    }
++  });
++
++  it('knows no other method, and no ChatGPT login without its client id', () => {
++    expect(exchangeRequestOf({ ...tokenSharing, methodID: 'some-new-method' })).toBeNull();
++    expect(exchangeRequestOf({ ...tokenSharing, metadata: {} })).toBeNull();
++  });
++});
++
++describe('the login an answer makes', () => {
++  const answer = { access_token: 'at-new', refresh_token: 'rt-new', expires_in: 1800, scope: 'chatgpt.tokens.use.direct other' };
++
++  it('keeps the client id and takes the scopes from the answer for a ChatGPT login, and its end from expires_in', () => {
++    expect(exchangedLoginOf(tokenSharing, answer, NOW)).toEqual({ access: 'at-new', refresh: 'rt-new', expires: NOW + 1800_000, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct', 'other'] } });
++    expect(exchangedLoginOf(tokenSharing, { ...answer, scope: undefined, expires_in: undefined }, NOW)).toEqual({ access: 'at-new', refresh: 'rt-new', expires: NOW + 3600_000, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct'] } });
++  });
++
++  it('reads the account id of a legacy login from the id token, then the access token, and keeps the old metadata without one', () => {
++    expect(exchangedLoginOf(legacy, { ...answer, id_token: jwt({ chatgpt_account_id: 'acct_id' }), access_token: jwt({ chatgpt_account_id: 'acct_at' }) }, NOW).metadata).toEqual({ accountID: 'acct_id' });
++    expect(exchangedLoginOf(legacy, { ...answer, access_token: jwt({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct_auth' } }) }, NOW).metadata).toEqual({ accountID: 'acct_auth' });
++    expect(exchangedLoginOf(legacy, { ...answer, access_token: jwt({ organizations: [{ id: 'org_1' }] }) }, NOW).metadata).toEqual({ accountID: 'org_1' });
++    expect(exchangedLoginOf(legacy, answer, NOW).metadata).toEqual({ accountID: 'acct_old' });
++    expect(exchangedLoginOf(legacy, { ...answer, id_token: 'h.not-json.s' }, NOW).metadata).toEqual({ accountID: 'acct_old' });
++  });
++});
++
++describe('the exchange', () => {
++  const fetching = (status, body) => {
++    const calls = [];
++    const fetch = async (url, init) => {
++      calls.push({ url, init });
++      return { ok: status === 200, status, text: async () => body };
++    };
++    return { calls, fetch };
++  };
++
++  it('posts the form to the issuer with its user agent and answers the new login', async () => {
++    const { calls, fetch } = fetching(200, JSON.stringify({ access_token: 'at-new', refresh_token: 'rt-new', expires_in: 3600 }));
++    const exchange = createLoginExchange({ fetch, now: () => NOW, userAgent: 'OpenChamber/2.2.0' });
++    await expect(exchange(tokenSharing)).resolves.toEqual({ access: 'at-new', refresh: 'rt-new', expires: NOW + 3600_000, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct'] } });
++    expect(calls).toEqual([{ url: 'https://auth.openai.com/api/accounts/oauth/token', init: expect.objectContaining({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'OpenChamber/2.2.0', accept: 'application/json' } }) }]);
++    expect(Object.fromEntries(new URLSearchParams(calls[0].init.body))).toEqual({ grant_type: 'refresh_token', client_id: 'client_1', refresh_token: REFRESH, resource: 'https://api.openai.com/v1' });
++    expect(calls[0].init.signal).toBeInstanceOf(AbortSignal);
++  });
++
++  it('refuses a method it does not know before asking anyone', async () => {
++    const { calls, fetch } = fetching(200, '{}');
++    await expect(createLoginExchange({ fetch })({ ...tokenSharing, methodID: 'some-new-method' })).rejects.toThrow('some-new-method login cannot be renewed');
++    expect(calls).toEqual([]);
++  });
++
++  it('fails on a refusal, a body that is not the token answer, and a body too large, without the tokens in the error', async () => {
++    await expect(createLoginExchange({ fetch: fetching(401, '{"error":"invalid_grant"}').fetch })(tokenSharing)).rejects.toMatchObject({ message: 'The login issuer answered 401', code: 'login_refused' });
++    await expect(createLoginExchange({ fetch: fetching(503, 'down').fetch })(tokenSharing)).rejects.not.toHaveProperty('code');
++    await expect(createLoginExchange({ fetch: fetching(200, '{"access_token":"at"}').fetch })(tokenSharing)).rejects.toThrow('did not answer with tokens');
++    await expect(createLoginExchange({ fetch: fetching(200, 'not json').fetch })(tokenSharing)).rejects.toThrow('did not answer with tokens');
++    await expect(createLoginExchange({ fetch: fetching(200, 'x'.repeat(64 * 1024 + 1)).fetch })(tokenSharing)).rejects.toThrow('too large');
++  });
++});
+diff --git a/packages/web/server/lib/opencode/login-exchange.ts b/packages/web/server/lib/opencode/login-exchange.ts
+new file mode 100644
+index 000000000..eb2257cad
+--- /dev/null
++++ b/packages/web/server/lib/opencode/login-exchange.ts
+@@ -0,0 +1,116 @@
++import { z } from 'zod';
++
++import { getStoredLogin, renewStoredLogin } from './auth.js';
++
++export type Exchange = Parameters<typeof renewStoredLogin>[1];
++export type ExchangeLogin = Parameters<Exchange>[0];
++
++export interface LoginExchangeOptions {
++  fetch?: typeof globalThis.fetch;
++  now?: () => number;
++  userAgent?: string;
++}
++
++const ISSUER = 'https://auth.openai.com';
++const LEGACY_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
++const TOKEN_SHARING_RESOURCE = 'https://api.openai.com/v1';
++const TOKEN_SHARING_METHOD = 'chatgpt-token-sharing';
++const LEGACY_METHODS = new Set(['chatgpt-browser', 'chatgpt-headless']);
++const DEFAULT_LIFETIME_S = 3600;
++const EXCHANGE_TIMEOUT_MS = 30_000;
++const MAX_ANSWER_BYTES = 64 * 1024;
++
++const tokenAnswerSchema = z.object({
++  access_token: z.string().min(1),
++  refresh_token: z.string().min(1),
++  expires_in: z.number().positive().optional(),
++  id_token: z.string().optional(),
++  scope: z.string().optional(),
++});
++const tokenSharingMetadataSchema = z.object({ clientID: z.string().min(1), scopes: z.array(z.string()).optional() });
++const claimsSchema = z.object({
++  chatgpt_account_id: z.string().optional(),
++  'https://api.openai.com/auth': z.object({ chatgpt_account_id: z.string().optional() }).optional(),
++  organizations: z.array(z.object({ id: z.string() })).optional(),
++});
++
++const accountIdOf = (token: string | undefined) => {
++  const part = token?.split('.')[1];
++  if (!part) return undefined;
++  let claims;
++  try {
++    claims = claimsSchema.safeParse(JSON.parse(Buffer.from(part, 'base64url').toString('utf8')));
++  } catch {
++    return undefined;
++  }
++  if (!claims.success) return undefined;
++  return claims.data.chatgpt_account_id ?? claims.data['https://api.openai.com/auth']?.chatgpt_account_id ?? claims.data.organizations?.[0]?.id;
++};
++
++export function exchangeRequestOf(login: ExchangeLogin): { url: string; body: Record<string, string> } | null {
++  if (login.methodID === TOKEN_SHARING_METHOD) {
++    const metadata = tokenSharingMetadataSchema.safeParse(login.metadata);
++    if (!metadata.success) return null;
++    return {
++      url: `${ISSUER}/api/accounts/oauth/token`,
++      body: { grant_type: 'refresh_token', client_id: metadata.data.clientID, refresh_token: login.refresh, resource: TOKEN_SHARING_RESOURCE },
++    };
++  }
++  if (LEGACY_METHODS.has(login.methodID)) {
++    return { url: `${ISSUER}/oauth/token`, body: { grant_type: 'refresh_token', refresh_token: login.refresh, client_id: LEGACY_CLIENT_ID } };
++  }
++  return null;
++}
++
++export function exchangedLoginOf(login: ExchangeLogin, answer: z.infer<typeof tokenAnswerSchema>, now: number) {
++  const value = { access: answer.access_token, refresh: answer.refresh_token, expires: now + (answer.expires_in ?? DEFAULT_LIFETIME_S) * 1000 };
++  if (login.methodID === TOKEN_SHARING_METHOD) {
++    const metadata = tokenSharingMetadataSchema.parse(login.metadata);
++    const scopes = answer.scope?.split(' ').filter(Boolean) ?? metadata.scopes ?? [];
++    return { ...value, metadata: { clientID: metadata.clientID, scopes } };
++  }
++  const accountID = accountIdOf(answer.id_token) ?? accountIdOf(answer.access_token);
++  return { ...value, metadata: accountID ? { accountID } : login.metadata };
++}
++
++export function createLoginExchange({ fetch = globalThis.fetch, now = Date.now, userAgent = 'OpenChamber' }: LoginExchangeOptions = {}): Exchange {
++  return async (login: ExchangeLogin) => {
++    const request = exchangeRequestOf(login);
++    if (!request) throw new Error(`The ${login.methodID} login cannot be renewed by OpenChamber`);
++    const response = await fetch(request.url, {
++      method: 'POST',
++      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': userAgent, accept: 'application/json' },
++      body: new URLSearchParams(request.body).toString(),
++      signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
++    });
++    if (!response.ok) {
++      const error: Error & { code?: string } = new Error(`The login issuer answered ${response.status}`);
++      if (response.status >= 400 && response.status < 500) error.code = 'login_refused';
++      throw error;
++    }
++    const text = await response.text();
++    if (text.length > MAX_ANSWER_BYTES) throw new Error('The login issuer answered with too large a body');
++    let parsed;
++    try {
++      parsed = tokenAnswerSchema.safeParse(JSON.parse(text));
++    } catch {
++      parsed = { success: false } satisfies { success: false };
++    }
++    if (!parsed.success) throw new Error('The login issuer did not answer with tokens');
++    return exchangedLoginOf(login, parsed.data, now());
++  };
++}
++
++export const renewedLoginAccess = async (integrationIDs: readonly string[]): Promise<string | null> => {
++  for (const integrationID of integrationIDs) {
++    const login = await getStoredLogin(integrationID).catch(() => null);
++    if (!login) continue;
++    try {
++      const renewed = await renewStoredLogin(integrationID, createLoginExchange());
++      return renewed?.access ?? null;
++    } catch {
++      return null;
++    }
++  }
++  return null;
++};
+diff --git a/packages/web/server/lib/quota/DOCUMENTATION.md b/packages/web/server/lib/quota/DOCUMENTATION.md
+index f2ee46bdd..2929720bd 100644
+--- a/packages/web/server/lib/quota/DOCUMENTATION.md
++++ b/packages/web/server/lib/quota/DOCUMENTATION.md
+@@ -16,6 +16,7 @@ This module fetches quota and usage signals for supported providers in the web s
+ - Claude and Cline rolling windows carry durations because consumers rank limits by how soon they run out. Calendar-month limits and Claude extra-usage spend caps have no fixed rolling duration.
+ - Decoded Codex CLI profile claims identify the displayed account only. The claims are unverified and grant no authority.
+ - Codex usage requests reject redirects because the bearer credential belongs to the fixed usage origin.
++- A Codex usage 401 that is not an access-enforcement refusal renews the stored OpenAI login once before it reads as an expired session. A refused or unrenewable login keeps the existing message.
+ - Unreadable API-key file or environment references resolve to no credential. Sending the unresolved reference as a bearer token would misreport missing configuration as an authentication failure.
+ 
+ Node server entrypoints apply `../network-defaults.js` before serving requests,
+@@ -260,7 +261,7 @@ Codex `credits.balance` is an OpenAI credit count, not a dollar amount. Web/Elec
+ 
+ For `spend_control.individual_limit`, an explicit `unit: "usd"` produces a `usage` window with dollar signs and cents, using the existing localized Usage label. Other or missing units keep the `credits` window and its integer formatting. The unit comes from the response; no plan, organization or credit conversion is inferred.
+ 
+-A Codex usage 401 whose body has `error.type: "rejected_by_access_enforcement"` is OpenCode's `chatgpt-token-sharing` sign-in ("Sign in with ChatGPT"). Its token is minted for `https://api.openai.com/v1` with the `chatgpt.tokens.use.direct` scope, which OpenAI admits only on the Responses route, and OpenAI publishes no usage endpoint for that sign-in. The numbers then come from the Codex CLI's own sign-in on the same machine (`providers/codex-cli.js`): `$CODEX_HOME/auth.json` (`~/.codex` by default), `tokens.access_token` and `tokens.account_id`, which the usage endpoint accepts because the CLI signs in with OpenAI's app client. Without that file, with an API-key CLI sign-in, or when the endpoint refuses the CLI token as well, both runtimes say that OpenAI shows usage for this sign-in only at `chatgpt.com/settings/usage` and name the legacy Codex sign-ins as the ones that show it in the app. Any other 401 reads as an expired session. The CLI read is tried only after that exact refusal: a legacy sign-in never consults the CLI, and `isConfigured` still answers from OpenCode alone. Web and VS Code keep this branch identical.
++A Codex usage 401 whose body has `error.type: "rejected_by_access_enforcement"` is OpenCode's `chatgpt-token-sharing` sign-in ("Sign in with ChatGPT"). Its token is minted for `https://api.openai.com/v1` with the `chatgpt.tokens.use.direct` scope, which OpenAI admits only on the Responses route, and OpenAI publishes no usage endpoint for that sign-in. The numbers then come from the Codex CLI's own sign-in on the same machine (`providers/codex-cli.js`): `$CODEX_HOME/auth.json` (`~/.codex` by default), `tokens.access_token` and `tokens.account_id`, which the usage endpoint accepts because the CLI signs in with OpenAI's app client. Without that file, with an API-key CLI sign-in, or when the endpoint refuses the CLI token as well, both runtimes say that OpenAI shows usage for this sign-in only at `chatgpt.com/settings/usage` and name the legacy Codex sign-ins as the ones that show it in the app. Any other 401 renews the stored login once, then retries the usage request; when the issuer refuses, the login cannot be renewed, or the retry is refused again, it reads as an expired session. The CLI read is tried only after that exact refusal: a legacy sign-in never consults the CLI, and `isConfigured` still answers from OpenCode alone. Web and VS Code keep this branch identical.
+ 
+ - **The CLI file is read-only and read fresh per request.** OpenChamber never refreshes or writes the CLI's tokens; the CLI renews them on its own runs, and an expired CLI token is just a refused retry.
+ - **The CLI account's numbers are named.** The result carries `accountLabel`, the `email` the usage endpoint reports (else the one in the CLI token's `https://api.openai.com/profile` claim), whenever the numbers come from the CLI. Every surface that lists usage by provider shows it next to the provider name: the usage page header, the work status panel, the compact cards of the mobile popover, and the VS Code header dropdown; the shared response parser (`packages/ui/src/lib/quota/fetchQuota.ts`) must keep the field or none of them can.
+@@ -278,6 +279,10 @@ Showing the email only when the CLI account differs from the one OpenChamber cha
+ 
+ The Claude provider already reads Claude Code's credentials the same way: a tool the user runs anyway holds a token that the provider's usage endpoint accepts. A second OpenAI sign-in inside OpenChamber for usage alone would double the logins to keep fresh, and a usage-only setting was dropped because the label already says whose numbers they are.
+ 
++### Why the Codex usage read renews the login and not only reports it
++
++OpenCode refreshes a login when a request goes through that provider, so a parked Codex account keeps an expired access token until the user chats with it. The usage panel then asked for a sign-in although the stored refresh token could renew the login. The renewal goes through `renewedLoginAccess` (`../opencode/login-exchange.js`), the path the isolated-spaces keeper also uses: it exchanges the refresh token at the issuer, writes the replacement row through OpenCode's credential API, and removes the old one. A row changed during the exchange wins over the exchanged tokens, so OpenChamber and OpenCode never hold competing refresh tokens. Providers whose credential store belongs to another tool, Claude Code, the Codex CLI or xAI, stay read-only for the reason their sections give.
++
+ ## Claude credential and limit semantics
+ 
+ Claude quota reports the subscription limits Claude Code itself is bound by, read from `GET https://api.anthropic.com/api/oauth/usage`.
+diff --git a/packages/web/server/lib/quota/providers/codex.test.js b/packages/web/server/lib/quota/providers/codex.test.js
+index 61bf33b8a..6cbead86a 100644
+--- a/packages/web/server/lib/quota/providers/codex.test.js
++++ b/packages/web/server/lib/quota/providers/codex.test.js
+@@ -4,8 +4,13 @@ import path from 'path';
+ 
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ 
++const mockStoredLogin = vi.fn();
++const mockRenewStoredLogin = vi.fn();
++
+ vi.mock('../../opencode/auth.js', () => ({
+-  readOpenCodeCredentials: async () => ({ openai: { access: 'test-token' } }),
++  readOpenCodeCredentials: async () => ({ openai: { type: 'oauth', access: 'test-token' } }),
++  getStoredLogin: (...args) => mockStoredLogin(...args),
++  renewStoredLogin: (...args) => mockRenewStoredLogin(...args),
+ }));
+ 
+ import { fetchQuota } from './codex.js';
+@@ -13,6 +18,8 @@ import { fetchQuota } from './codex.js';
+ let codexHome;
+ 
+ beforeEach(() => {
++  mockStoredLogin.mockReset().mockResolvedValue(null);
++  mockRenewStoredLogin.mockReset().mockResolvedValue({ access: 'fresh-token' });
+   codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+   process.env.CODEX_HOME = codexHome;
+ });
+@@ -172,6 +179,36 @@ describe('Codex quota windows', () => {
+     expect(result.error).toBe('Session expired \u2014 please re-authenticate with OpenAI');
+   });
+ 
++  it('renews the stored login through OpenCode and retries with the new token', async () => {
++    mockStoredLogin.mockResolvedValue({ methodID: 'chatgpt-headless', access: 'test-token', expires: 1, metadata: {} });
++    mockRenewStoredLogin.mockResolvedValue({ access: 'fresh-token' });
++    const sent = [];
++    vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
++      sent.push(init.headers.Authorization);
++      if (init.headers.Authorization === 'Bearer test-token') return Response.json({}, { status: 401 });
++      return Response.json({ rate_limit: { primary_window: { used_percent: 12, limit_window_seconds: 18000 } } });
++    }));
++
++    const result = await fetchQuota();
++
++    expect(result.ok).toBe(true);
++    expect(result.usage.windows['5h'].usedPercent).toBe(12);
++    expect(sent).toEqual(['Bearer test-token', 'Bearer fresh-token']);
++  });
++
++  it('keeps the expired-session message when the issuer refuses to renew the login', async () => {
++    mockStoredLogin.mockResolvedValue({ methodID: 'chatgpt-headless', access: 'test-token', expires: 1, metadata: {} });
++    mockRenewStoredLogin.mockRejectedValue(Object.assign(new Error('The login issuer answered 401'), { code: 'login_refused' }));
++    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({}) });
++    vi.stubGlobal('fetch', fetchMock);
++
++    const result = await fetchQuota();
++
++    expect(result.ok).toBe(false);
++    expect(result.error).toBe('Session expired \u2014 please re-authenticate with OpenAI');
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++  });
++
+   it('gives up on a usage request OpenAI never answers', async () => {
+     const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+     vi.stubGlobal('fetch', vi.fn((_url, init) => new Promise((_resolve, reject) => {
+diff --git a/packages/web/server/lib/quota/providers/codex.ts b/packages/web/server/lib/quota/providers/codex.ts
+index 025b74feb..32e84ae9b 100644
+--- a/packages/web/server/lib/quota/providers/codex.ts
++++ b/packages/web/server/lib/quota/providers/codex.ts
+@@ -1,6 +1,7 @@
+ import { z } from 'zod';
+ import { readOpenCodeCredentials } from '../../opencode/auth.js';
+ import type { LegacyAuthFile } from '../../opencode/auth.js';
++import { renewedLoginAccess } from '../../opencode/login-exchange.js';
+ import type { UsageWindow } from '../utils/contracts.js';
+ import {
+   getAuthEntry,
+@@ -169,20 +170,21 @@ export const fetchQuota = async () => {
+   const entry = asFields(normalizeAuthEntry(getAuthEntry(auth, aliases)));
+   const accessToken = entry?.access ?? entry?.token;
+   const accountId = entry?.accountId;
+-
+   if (!accessToken) return failure('Not configured', false);
+ 
+   try {
+-    const response = await requestUsage({ accessToken, accountId });
+-    if (response.ok) return usageResult(asFields(await response.json()));
+-    if (response.status !== 401) return failure(`API error: ${response.status}`);
+-
+-    const body = asFields(await response.json().catch(unlessTimedOut));
+-    if (asNonEmptyString(asFields(body?.error)?.type) !== 'rejected_by_access_enforcement') {
+-      return failure('Session expired — please re-authenticate with OpenAI');
++    let response = await requestUsage({ accessToken, accountId });
++    if (response.status === 401) {
++      const body = asFields(await response.json().catch(unlessTimedOut));
++      if (asNonEmptyString(asFields(body?.error)?.type) === 'rejected_by_access_enforcement') {
++        return await usageFromCodexCli()
++          ?? failure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
++      }
++      const renewed = entry?.type === 'oauth' ? await renewedLoginAccess(aliases) : null;
++      if (renewed) response = await requestUsage({ accessToken: renewed, accountId });
+     }
+-    return await usageFromCodexCli()
+-      ?? failure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
++    if (response.ok) return usageResult(asFields(await response.json()));
++    return failure(response.status === 401 ? 'Session expired — please re-authenticate with OpenAI' : `API error: ${response.status}`);
+   } catch (error) {
+     if (isTimeout(error)) return failure('Request timed out');
+     return failure(error instanceof Error ? error.message : 'Request failed');
+diff --git a/packages/web/server/lib/spaces/host.ts b/packages/web/server/lib/spaces/host.ts
+index 6235f5b8c..ba44fd5dc 100644
+--- a/packages/web/server/lib/spaces/host.ts
++++ b/packages/web/server/lib/spaces/host.ts
+@@ -7,6 +7,7 @@ import path from 'node:path';
+ import { z } from 'zod';
+ 
+ import { getProviderAuth, getStoredLogin, renewStoredLogin } from '../opencode/auth.js';
++import { createLoginExchange } from '../opencode/login-exchange.js';
+ import { readOpenCodeCatalog } from '../small-model/client.js';
+ import { createCodeIn } from './code-in.js';
+ import { createCodeOut } from './code-out.js';
+@@ -17,7 +18,7 @@ import { createHostGit } from './host-git.js';
+ import { createHostCatalog } from './host-catalog.js';
+ import { createHostProviders } from './host-providers.js';
+ import { createSpaceJourney } from './journey.js';
+-import { KEEP_INTERVAL_MS, createLoginExchange, createLoginKeeper } from './login-keeper.js';
++import { KEEP_INTERVAL_MS, createLoginKeeper } from './login-keeper.js';
+ import { hashProjectDirectory } from './labels.js';
+ import { spaceProjectPath } from './layout.js';
+ import { createSpaceManager } from './manager.js';
+diff --git a/packages/web/server/lib/spaces/login-keeper.test.js b/packages/web/server/lib/spaces/login-keeper.test.js
+index 7c3432e22..66b6e4562 100644
+--- a/packages/web/server/lib/spaces/login-keeper.test.js
++++ b/packages/web/server/lib/spaces/login-keeper.test.js
+@@ -1,86 +1,8 @@
+ import { describe, expect, it } from 'vitest';
+ 
+-import { KEEP_INTERVAL_MS, RENEW_WINDOW_MS, createLoginExchange, createLoginKeeper, exchangeRequestOf, exchangedLoginOf } from './login-keeper.js';
++import { KEEP_INTERVAL_MS, RENEW_WINDOW_MS, createLoginKeeper } from './login-keeper.js';
+ 
+ const NOW = Date.parse('2026-10-10T10:00:00.000Z');
+-const REFRESH = 'rt-long-lived-of-the-host';
+-const tokenSharing = { methodID: 'chatgpt-token-sharing', refresh: REFRESH, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct'] } };
+-const legacy = { methodID: 'chatgpt-browser', refresh: REFRESH, metadata: { accountID: 'acct_old' } };
+-const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+-
+-describe('the issuer request of a login method', () => {
+-  it('asks the ChatGPT token endpoint with the login\'s own client id and the API as the resource', () => {
+-    expect(exchangeRequestOf(tokenSharing)).toEqual({
+-      url: 'https://auth.openai.com/api/accounts/oauth/token',
+-      body: { grant_type: 'refresh_token', client_id: 'client_1', refresh_token: REFRESH, resource: 'https://api.openai.com/v1' },
+-    });
+-  });
+-
+-  it('asks the legacy endpoint with OpenAI\'s app client for the two Codex logins', () => {
+-    for (const methodID of ['chatgpt-browser', 'chatgpt-headless']) {
+-      expect(exchangeRequestOf({ ...legacy, methodID })).toEqual({
+-        url: 'https://auth.openai.com/oauth/token',
+-        body: { grant_type: 'refresh_token', refresh_token: REFRESH, client_id: 'app_EMoamEEZ73f0CkXaXp7hrann' },
+-      });
+-    }
+-  });
+-
+-  it('knows no other method, and no ChatGPT login without its client id', () => {
+-    expect(exchangeRequestOf({ ...tokenSharing, methodID: 'some-new-method' })).toBeNull();
+-    expect(exchangeRequestOf({ ...tokenSharing, metadata: {} })).toBeNull();
+-  });
+-});
+-
+-describe('the login an answer makes', () => {
+-  const answer = { access_token: 'at-new', refresh_token: 'rt-new', expires_in: 1800, scope: 'chatgpt.tokens.use.direct other' };
+-
+-  it('keeps the client id and takes the scopes from the answer for a ChatGPT login, and its end from expires_in', () => {
+-    expect(exchangedLoginOf(tokenSharing, answer, NOW)).toEqual({ access: 'at-new', refresh: 'rt-new', expires: NOW + 1800_000, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct', 'other'] } });
+-    expect(exchangedLoginOf(tokenSharing, { ...answer, scope: undefined, expires_in: undefined }, NOW)).toEqual({ access: 'at-new', refresh: 'rt-new', expires: NOW + 3600_000, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct'] } });
+-  });
+-
+-  it('reads the account id of a legacy login from the id token, then the access token, and keeps the old metadata without one', () => {
+-    expect(exchangedLoginOf(legacy, { ...answer, id_token: jwt({ chatgpt_account_id: 'acct_id' }), access_token: jwt({ chatgpt_account_id: 'acct_at' }) }, NOW).metadata).toEqual({ accountID: 'acct_id' });
+-    expect(exchangedLoginOf(legacy, { ...answer, access_token: jwt({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct_auth' } }) }, NOW).metadata).toEqual({ accountID: 'acct_auth' });
+-    expect(exchangedLoginOf(legacy, { ...answer, access_token: jwt({ organizations: [{ id: 'org_1' }] }) }, NOW).metadata).toEqual({ accountID: 'org_1' });
+-    expect(exchangedLoginOf(legacy, answer, NOW).metadata).toEqual({ accountID: 'acct_old' });
+-    expect(exchangedLoginOf(legacy, { ...answer, id_token: 'h.not-json.s' }, NOW).metadata).toEqual({ accountID: 'acct_old' });
+-  });
+-});
+-
+-describe('the exchange', () => {
+-  const fetching = (status, body) => {
+-    const calls = [];
+-    const fetch = async (url, init) => {
+-      calls.push({ url, init });
+-      return { ok: status === 200, status, text: async () => body };
+-    };
+-    return { calls, fetch };
+-  };
+-
+-  it('posts the form to the issuer with its user agent and answers the new login', async () => {
+-    const { calls, fetch } = fetching(200, JSON.stringify({ access_token: 'at-new', refresh_token: 'rt-new', expires_in: 3600 }));
+-    const exchange = createLoginExchange({ fetch, now: () => NOW, userAgent: 'OpenChamber/2.2.0' });
+-    await expect(exchange(tokenSharing)).resolves.toEqual({ access: 'at-new', refresh: 'rt-new', expires: NOW + 3600_000, metadata: { clientID: 'client_1', scopes: ['chatgpt.tokens.use.direct'] } });
+-    expect(calls).toEqual([{ url: 'https://auth.openai.com/api/accounts/oauth/token', init: expect.objectContaining({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'OpenChamber/2.2.0', accept: 'application/json' } }) }]);
+-    expect(Object.fromEntries(new URLSearchParams(calls[0].init.body))).toEqual({ grant_type: 'refresh_token', client_id: 'client_1', refresh_token: REFRESH, resource: 'https://api.openai.com/v1' });
+-    expect(calls[0].init.signal).toBeInstanceOf(AbortSignal);
+-  });
+-
+-  it('refuses a method it does not know before asking anyone', async () => {
+-    const { calls, fetch } = fetching(200, '{}');
+-    await expect(createLoginExchange({ fetch })({ ...tokenSharing, methodID: 'some-new-method' })).rejects.toThrow('some-new-method login cannot be renewed');
+-    expect(calls).toEqual([]);
+-  });
+-
+-  it('fails on a refusal, a body that is not the token answer, and a body too large, without the tokens in the error', async () => {
+-    await expect(createLoginExchange({ fetch: fetching(401, '{"error":"invalid_grant"}').fetch })(tokenSharing)).rejects.toMatchObject({ message: 'The login issuer answered 401', code: 'login_refused' });
+-    await expect(createLoginExchange({ fetch: fetching(503, 'down').fetch })(tokenSharing)).rejects.not.toHaveProperty('code');
+-    await expect(createLoginExchange({ fetch: fetching(200, '{"access_token":"at"}').fetch })(tokenSharing)).rejects.toThrow('did not answer with tokens');
+-    await expect(createLoginExchange({ fetch: fetching(200, 'not json').fetch })(tokenSharing)).rejects.toThrow('did not answer with tokens');
+-    await expect(createLoginExchange({ fetch: fetching(200, 'x'.repeat(64 * 1024 + 1)).fetch })(tokenSharing)).rejects.toThrow('too large');
+-  });
+-});
+ 
+ describe('the keeper', () => {
+   const ACCESS = 'at-of-the-host';
+diff --git a/packages/web/server/lib/spaces/login-keeper.ts b/packages/web/server/lib/spaces/login-keeper.ts
+index 7a1ed7256..b6a31eea7 100644
+--- a/packages/web/server/lib/spaces/login-keeper.ts
++++ b/packages/web/server/lib/spaces/login-keeper.ts
+@@ -1,17 +1,14 @@
+ 
+ import crypto from 'node:crypto';
+ 
+-import { z } from 'zod';
+-
+ import { loginEndOf, loginEnded } from './space-opencode.js';
+ import type { StoredLogin, renewStoredLogin } from '../opencode/auth.js';
++import type { Exchange } from '../opencode/login-exchange.js';
+ import type { SpaceGrant } from './space-records.js';
+ import { failureProperty } from './failure.js';
+ import { transferValue } from './code-transfer.js';
+ import type { createSpaceJourney } from './journey.js';
+ 
+-type Exchange = Parameters<typeof renewStoredLogin>[1];
+-type ExchangeLogin = Parameters<Exchange>[0];
+ type LoginGrant = Extract<SpaceGrant, { kind: 'login' }>;
+ export interface LoginKeeperOptions {
+   readLogin: (provider: string) => Promise<StoredLogin | null>;
+@@ -22,106 +19,11 @@ export interface LoginKeeperOptions {
+   now?: () => number;
+   logger?: Pick<Console, 'warn'>;
+ }
+-export interface LoginExchangeOptions {
+-  fetch?: typeof globalThis.fetch;
+-  now?: () => number;
+-  userAgent?: string;
+-}
+ const errorSummary = <Cause>(error: Cause) => failureProperty(error, 'code') ?? failureProperty(error, 'message') ?? error;
+ 
+-const ISSUER = 'https://auth.openai.com';
+-const LEGACY_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
+-const TOKEN_SHARING_RESOURCE = 'https://api.openai.com/v1';
+-const TOKEN_SHARING_METHOD = 'chatgpt-token-sharing';
+-const LEGACY_METHODS = new Set(['chatgpt-browser', 'chatgpt-headless']);
+-const DEFAULT_LIFETIME_S = 3600;
+-const EXCHANGE_TIMEOUT_MS = 30_000;
+-const MAX_ANSWER_BYTES = 64 * 1024;
+-
+ export const RENEW_WINDOW_MS = 10 * 60_000;
+ export const KEEP_INTERVAL_MS = 60_000;
+ 
+-const tokenAnswerSchema = z.object({
+-  access_token: z.string().min(1),
+-  refresh_token: z.string().min(1),
+-  expires_in: z.number().positive().optional(),
+-  id_token: z.string().optional(),
+-  scope: z.string().optional(),
+-});
+-const tokenSharingMetadataSchema = z.object({ clientID: z.string().min(1), scopes: z.array(z.string()).optional() });
+-const claimsSchema = z.object({
+-  chatgpt_account_id: z.string().optional(),
+-  'https://api.openai.com/auth': z.object({ chatgpt_account_id: z.string().optional() }).optional(),
+-  organizations: z.array(z.object({ id: z.string() })).optional(),
+-});
+-
+-const accountIdOf = (token: string | undefined) => {
+-  const part = token?.split('.')[1];
+-  if (!part) return undefined;
+-  let claims;
+-  try {
+-    claims = claimsSchema.safeParse(JSON.parse(Buffer.from(part, 'base64url').toString('utf8')));
+-  } catch {
+-    return undefined;
+-  }
+-  if (!claims.success) return undefined;
+-  return claims.data.chatgpt_account_id ?? claims.data['https://api.openai.com/auth']?.chatgpt_account_id ?? claims.data.organizations?.[0]?.id;
+-};
+-
+-export function exchangeRequestOf(login: ExchangeLogin) {
+-  if (login.methodID === TOKEN_SHARING_METHOD) {
+-    const metadata = tokenSharingMetadataSchema.safeParse(login.metadata);
+-    if (!metadata.success) return null;
+-    return {
+-      url: `${ISSUER}/api/accounts/oauth/token`,
+-      body: { grant_type: 'refresh_token', client_id: metadata.data.clientID, refresh_token: login.refresh, resource: TOKEN_SHARING_RESOURCE },
+-    };
+-  }
+-  if (LEGACY_METHODS.has(login.methodID)) {
+-    return { url: `${ISSUER}/oauth/token`, body: { grant_type: 'refresh_token', refresh_token: login.refresh, client_id: LEGACY_CLIENT_ID } };
+-  }
+-  return null;
+-}
+-
+-export function exchangedLoginOf(login: ExchangeLogin, answer: z.infer<typeof tokenAnswerSchema>, now: number) {
+-  const value = { access: answer.access_token, refresh: answer.refresh_token, expires: now + (answer.expires_in ?? DEFAULT_LIFETIME_S) * 1000 };
+-  if (login.methodID === TOKEN_SHARING_METHOD) {
+-    const metadata = tokenSharingMetadataSchema.parse(login.metadata);
+-    const scopes = answer.scope?.split(' ').filter(Boolean) ?? metadata.scopes ?? [];
+-    return { ...value, metadata: { clientID: metadata.clientID, scopes } };
+-  }
+-  const accountID = accountIdOf(answer.id_token) ?? accountIdOf(answer.access_token);
+-  return { ...value, metadata: accountID ? { accountID } : login.metadata };
+-}
+-
+-export function createLoginExchange({ fetch = globalThis.fetch, now = Date.now, userAgent = 'OpenChamber' }: LoginExchangeOptions = {}): Exchange {
+-  return async (login: ExchangeLogin) => {
+-    const request = exchangeRequestOf(login);
+-    if (!request) throw new Error(`The ${login.methodID} login cannot be renewed by OpenChamber`);
+-    const response = await fetch(request.url, {
+-      method: 'POST',
+-      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': userAgent, accept: 'application/json' },
+-      body: new URLSearchParams(request.body).toString(),
+-      signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
+-    });
+-    if (!response.ok) {
+-      const error: Error & { code?: string } = new Error(`The login issuer answered ${response.status}`);
+-      if (response.status >= 400 && response.status < 500) error.code = 'login_refused';
+-      throw error;
+-    }
+-    const text = await response.text();
+-    if (text.length > MAX_ANSWER_BYTES) throw new Error('The login issuer answered with too large a body');
+-    let parsed;
+-    try {
+-      parsed = tokenAnswerSchema.safeParse(JSON.parse(text));
+-    } catch {
+-      parsed = { success: false } satisfies { success: false };
+-    }
+-    if (!parsed.success) throw new Error('The login issuer did not answer with tokens');
+-    return exchangedLoginOf(login, parsed.data, now());
+-  };
+-}
+-
+ export function createLoginKeeper({ readLogin, renewLogin, exchange, holders, say, now = Date.now, logger = console }: LoginKeeperOptions) {
+   const renewing = new Map<string, Promise<StoredLogin | null>>();
+   const refused = new Map<string, number>();

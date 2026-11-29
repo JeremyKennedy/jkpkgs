@@ -119,6 +119,11 @@ let
       # every announcing location again. The refresh now reads only the
       # directories in use and marks the rest stale.
       ./patches/catalog-refresh-in-use.patch
+      # The Codex usage read renews an expired OpenAI login through OpenCode's
+      # credential API before it says to sign in again, in the web server and
+      # in the VS Code extension. The issuer exchange moved out of the
+      # isolated-spaces keeper so both can share it.
+      ./patches/codex-quota-login-renewal.patch
     ];
   };
 in
