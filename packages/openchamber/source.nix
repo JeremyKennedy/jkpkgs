@@ -129,6 +129,11 @@ let
       # in the VS Code extension. The issuer exchange moved out of the
       # isolated-spaces keeper so both can share it.
       ./patches/codex-quota-login-renewal.patch
+      # The Looks done hint can be turned off: the server stops asking Jev
+      # whether a turn ended the work and writes no hint, and every surface
+      # that reads one (sidebar, phone rows, composer, overview, custom
+      # section filters) hides it. The setting sits beside In work.
+      ./patches/session-done-hint.patch
     ];
   };
 in
