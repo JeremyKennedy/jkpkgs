@@ -180,59 +180,12 @@ index 41ac2281b..2bc9d2f2c 100644
  
 diff --git a/packages/ui/src/components/sections/openchamber/SessionWorkSettings.test.tsx b/packages/ui/src/components/sections/openchamber/SessionWorkSettings.test.tsx
 new file mode 100644
-index 000000000..88acb8610
+index 000000000..4ac53dbac
 --- /dev/null
 +++ b/packages/ui/src/components/sections/openchamber/SessionWorkSettings.test.tsx
-@@ -0,0 +1,140 @@
-+import React, { act } from 'react';
-+import type { Root } from 'react-dom/client';
-+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+@@ -0,0 +1,144 @@
++import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 +import { Window } from 'happy-dom';
-+
-+import { DEFAULT_WORK_PAGE_SIZE } from '@/lib/workPageSize';
-+
-+/**
-+ * The In work page-size row is the only control this section shows behind a
-+ * toggle, and its reset is the number the setting documents. Both are user
-+ * behaviour the row model's tests cannot see.
-+ */
-+
-+const state = {
-+  sessionWorkEnabled: true,
-+  showChatsSection: true,
-+  workPageSize: DEFAULT_WORK_PAGE_SIZE,
-+  setShowChatsSection: (_show: boolean) => undefined,
-+  setWorkPageSize: (_size: number) => undefined,
-+};
-+
-+const settingsWrites: Array<{ sidebarWorkPageSize: number }> = [];
-+
-+mock.module('@/stores/useUIStore', () => ({
-+  useUIStore: <T,>(selector: (value: { sessionWorkEnabled: boolean; setSessionWorkEnabled: () => void }) => T): T => (
-+    selector({ sessionWorkEnabled: state.sessionWorkEnabled, setSessionWorkEnabled: () => undefined })
-+  ),
-+}));
-+mock.module('@/stores/useSessionDisplayStore', () => ({
-+  useSessionDisplayStore: <T,>(selector: (value: typeof state) => T): T => selector(state),
-+}));
-+mock.module('@/lib/persistence', () => ({
-+  updateDesktopSettings: async (changes: { sidebarWorkPageSize: number }) => {
-+    settingsWrites.push(changes);
-+  },
-+}));
-+mock.module('@/components/sections/shared/SettingsSection', () => ({
-+  SettingsSection: ({ children }: { children: React.ReactNode }) => <section>{children}</section>,
-+  SettingsFieldRow: ({ settingsItem, children }: { settingsItem?: string; children: React.ReactNode }) => (
-+    <div data-settings-item={settingsItem}>{children}</div>
-+  ),
-+  SettingsCheckboxRow: ({ settingsItem, checked }: { settingsItem?: string; checked: boolean }) => (
-+    <i data-settings-item={settingsItem} data-checked={checked ? 'true' : 'false'} />
-+  ),
-+  SETTINGS_ICON_BUTTON_CLASS: '',
-+  SETTINGS_NUMBER_INPUT_CLASS: '',
-+  SETTINGS_NUMBER_STEPPER_ROW_CLASS: '',
-+  SETTINGS_OPTION_STACK_CLASS: '',
-+}));
 +
 +const browser = new Window({ url: 'http://localhost/' });
 +Object.assign(globalThis, {
@@ -258,15 +211,45 @@ index 000000000..88acb8610
 +  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
 +  IS_REACT_ACT_ENVIRONMENT: true,
 +});
-+spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => undefined));
 +
++const { act } = await import('react');
 +const { createRoot } = await import('react-dom/client');
 +const { I18nProvider } = await import('@/lib/i18n');
++const { DEFAULT_WORK_PAGE_SIZE } = await import('@/lib/sidebarSections');
++const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
++const { useUIStore } = await import('@/stores/useUIStore');
 +const { SessionWorkSettings } = await import('./SessionWorkSettings');
 +
++type Root = ReturnType<typeof createRoot>;
++
 +const ROW = '[data-settings-item="sessions.work-page-size"]';
++const fetchCalls: Array<{ url: string; body: string }> = [];
++let settingsWriteResolve: (() => void) | null = null;
++const nextSettingsWrite = (): Promise<void> => new Promise((resolve) => {
++  settingsWriteResolve = resolve;
++});
++spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
++  const url = String(input);
++  fetchCalls.push({ url, body: String(init?.body ?? '') });
++  if (url.includes('/api/config/settings') && init?.method === 'PUT') {
++    settingsWriteResolve?.();
++    settingsWriteResolve = null;
++  }
++  return new Promise<Response>(() => undefined);
++});
 +let root: Root;
 +let container: HTMLDivElement;
++
++const writtenPageSizes = (): number[] => fetchCalls
++  .map((call) => {
++    try {
++      // SAFETY: updateDesktopSettings writes a JSON object; only its page-size field is read here.
++      return (JSON.parse(call.body) as { sidebarWorkPageSize?: unknown }).sidebarWorkPageSize;
++    } catch {
++      return undefined;
++    }
++  })
++  .filter((value): value is number => typeof value === 'number');
 +
 +const render = async (): Promise<void> => {
 +  await act(async () => {
@@ -274,26 +257,22 @@ index 000000000..88acb8610
 +  });
 +};
 +
-+beforeEach(async () => {
-+  state.sessionWorkEnabled = true;
-+  state.showChatsSection = true;
-+  state.workPageSize = DEFAULT_WORK_PAGE_SIZE;
-+  state.setWorkPageSize = (size: number) => {
-+    state.workPageSize = size;
-+  };
-+  settingsWrites.length = 0;
++beforeEach(() => {
++  useUIStore.setState({ sessionWorkEnabled: true });
++  useSessionDisplayStore.setState({ workPageSize: DEFAULT_WORK_PAGE_SIZE });
 +  container = document.createElement('div');
 +  document.body.appendChild(container);
 +  root = createRoot(container);
 +});
 +
 +afterEach(async () => {
++  jest.useRealTimers();
 +  await act(async () => root.unmount());
 +  container.remove();
 +});
 +
 +const resetButton = (): HTMLButtonElement => {
-+  const button = [...container.querySelectorAll('button')].find((entry) => (entry.getAttribute('aria-label') ?? '').startsWith('Reset'));
++  const button = container.querySelector<HTMLButtonElement>(`${ROW} button[aria-label^="Reset"]`);
 +  if (!button) throw new Error('the row has no reset button');
 +  return button;
 +};
@@ -303,32 +282,57 @@ index 000000000..88acb8610
 +    await render();
 +    expect(container.querySelector(ROW)).not.toBeNull();
 +
-+    state.sessionWorkEnabled = false;
-+    await render();
++    await act(async () => useUIStore.setState({ sessionWorkEnabled: false }));
 +    expect(container.querySelector(ROW)).toBeNull();
 +  });
 +
-+  test('resets the page size to the shared default and stores it', async () => {
-+    state.workPageSize = 20;
++  test('resets the page size to the shared default', async () => {
++    useSessionDisplayStore.setState({ workPageSize: 20 });
 +    await render();
 +    expect(resetButton().disabled).toBe(false);
 +
 +    await act(async () => resetButton().click());
 +
-+    expect(state.workPageSize).toBe(DEFAULT_WORK_PAGE_SIZE);
-+    expect(settingsWrites).toEqual([{ sidebarWorkPageSize: DEFAULT_WORK_PAGE_SIZE }]);
++    expect(useSessionDisplayStore.getState().workPageSize).toBe(DEFAULT_WORK_PAGE_SIZE);
++    expect(resetButton().disabled).toBe(true);
 +  });
 +
-+  test('disables the reset while the page size is the default', async () => {
++  test('the reset writes the default page size to the shared settings', async () => {
++    useSessionDisplayStore.setState({ workPageSize: 20 });
 +    await render();
-+    expect(resetButton().disabled).toBe(true);
++    jest.useFakeTimers();
++    const written = nextSettingsWrite();
++
++    await act(async () => {
++      resetButton().click();
++      jest.advanceTimersByTime(250);
++    });
++    await written;
++
++    expect(writtenPageSizes()).toContain(DEFAULT_WORK_PAGE_SIZE);
++  });
++
++  test('the stepper writes the chosen page size to the shared settings', async () => {
++    await render();
++    const increase = container.querySelector<HTMLButtonElement>(`${ROW} button[aria-label="Increase value"]`);
++    if (!increase) throw new Error('the row has no increase button');
++    jest.useFakeTimers();
++    const written = nextSettingsWrite();
++
++    await act(async () => {
++      increase.click();
++      jest.advanceTimersByTime(250);
++    });
++    await written;
++
++    expect(writtenPageSizes()).toContain(DEFAULT_WORK_PAGE_SIZE + 1);
 +  });
 +});
 diff --git a/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx b/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx
-index a8252583f..ea4d05afd 100644
+index a8252583f..22241d515 100644
 --- a/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx
 +++ b/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx
-@@ -1,17 +1,39 @@
+@@ -1,8 +1,21 @@
  import React from 'react';
 -import { SettingsCheckboxRow, SettingsSection, SETTINGS_OPTION_STACK_CLASS } from '@/components/sections/shared/SettingsSection';
 +import { Button } from '@/components/ui/button';
@@ -347,20 +351,11 @@ index a8252583f..ea4d05afd 100644
  import { isVSCodeRuntime } from '@/lib/desktop';
  import { useI18n } from '@/lib/i18n';
  import { updateDesktopSettings } from '@/lib/persistence';
-+import { DEFAULT_WORK_PAGE_SIZE, WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/workPageSize';
++import { DEFAULT_WORK_PAGE_SIZE, WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/sidebarSections';
  import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
  import { useUIStore } from '@/stores/useUIStore';
  
-+/**
-+ * What the sidebar lists: the Chats section and "In work" (the sidebar block,
-+ * the Track / Done actions, and sessions going in on a sent message) with the
-+ * number of works the block opens with. Jev decides nothing here (it only
-+ * hints that work looks done, which the info explains), so no Jev access note.
-+ */
-+
- export const SessionWorkSettings: React.FC = () => {
-   const { t } = useI18n();
-   const enabled = useUIStore((state) => state.sessionWorkEnabled);
+@@ -12,6 +25,8 @@ export const SessionWorkSettings: React.FC = () => {
    const setEnabled = useUIStore((state) => state.setSessionWorkEnabled);
    const showChatsSection = useSessionDisplayStore((state) => state.showChatsSection);
    const setShowChatsSection = useSessionDisplayStore((state) => state.setShowChatsSection);
@@ -369,7 +364,7 @@ index a8252583f..ea4d05afd 100644
    const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
    const setShowSubagentSessions = useSessionDisplayStore((state) => state.setShowSubagentSessions);
  
-@@ -52,6 +74,43 @@ export const SessionWorkSettings: React.FC = () => {
+@@ -52,6 +67,43 @@ export const SessionWorkSettings: React.FC = () => {
          ariaLabel={t('settings.openchamber.sessionWork.field.enabled')}
          info={t('settings.openchamber.sessionWork.info')}
        />
@@ -414,10 +409,10 @@ index a8252583f..ea4d05afd 100644
    );
  };
 diff --git a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-index fe67c86c7..71e5d1300 100644
+index b654b90ef..3387096fb 100644
 --- a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-@@ -772,7 +772,8 @@ the same Mark all as read.
+@@ -795,7 +795,8 @@ the same Mark all as read.
    with a reveal of 3 and 7 more per Show more; pinned chats are always shown
    and never spend that limit. Pinned sessions under a project do spend its
    limit, so a project or worktree list never opens with more than its batch.
@@ -427,33 +422,24 @@ index fe67c86c7..71e5d1300 100644
  - Zone collapse state lives in `useSessionProjectViewState` next to project
    collapse and is saved in local storage (`oc.sessions.activityCollapse`). The
    display menu's Collapse all / Expand all set every project and the zones
-@@ -932,12 +933,19 @@ per surface, on by default) shows it. The block ranks what needs the user
- first: a work waiting on a permission, a question or a page
+@@ -956,7 +957,15 @@ first: a work waiting on a permission, a question or a page
  (`orderInWorkWorksByAttention` in `works/sidebarWorks.ts`), then one whose
  turn runs, then one whose finished turn is unread or that Jev says looks done,
--then the rest; each tier keeps the lifecycle order. While the pointer or focus
--is inside the list, the block keeps the order it was showing (`heldWorkOrder`,
--the same hold the project list uses for Recent: `holdOrder` in
--`list/projectSort.ts`), because opening a work marks it read and drops it a
--rank — otherwise the row the user just clicked would move and another work
--would take its place. Leaving the list applies the live rank.
-+then the rest; each tier keeps the lifecycle order. It opens with the number of
-+works set in Settings → Sessions (`workPageSize`, `sidebarWorkPageSize`, per
-+surface, 1 to 50, 7 by default — `DEFAULT_WORK_PAGE_SIZE` in
-+`lib/workPageSize.ts`), apart from the project batch `sessionBatchSize`, and
+ then the rest; each tier keeps the lifecycle order, and a worktree begun with
+-a draft still leads the block. `hooks/useInWorkOrder.ts` ranks the block and
++a draft still leads the block. It opens with the number of
++works set in Settings, Sessions (`workPageSize`, `sidebarWorkPageSize`, per
++surface, 1 to 50, 7 by default: `DEFAULT_WORK_PAGE_SIZE` in
++`lib/sidebarSections.ts`), apart from the project batch `sessionBatchSize`, and
 +Show more reveals the same number again; a run, a worktree or a draft spends
 +one slot. A search lists its matches flat, without the page. A changed page
-+size starts the block over in the same render, dropping an expansion made at
-+the old size. While the pointer or focus is inside the list, the block keeps
-+the order and page it was showing (`heldWorkOrder`, the same hold the project
-+list uses for Recent: `holdOrder` in `list/projectSort.ts`), because opening a
-+work marks it read and drops it a rank — otherwise the row the user just
-+clicked could leave the page and another work would take its slot. Leaving the
-+list applies the live rank.
- A session work is in work when its root
- or a nested non-subagent session is (`metadata.openchamber.work.state ===
- 'open'`, see `packages/web/server/lib/session-work/DOCUMENTATION.md`); a
-@@ -1697,13 +1705,12 @@ rest it is as quiet as the button was.
++size starts the block over in the same render (`useInWorkPage` in
++`hooks/useInWorkOrder.ts`), so an expansion made at the old size never paints
++its larger count for a frame. `hooks/useInWorkOrder.ts` ranks the block and
+ holds its order: while a mouse pointer is over the list or keyboard focus
+ (`:focus-visible`) is inside it, the block keeps the order it was showing
+ (`holdOrder` in `list/projectSort.ts`, the hold the project list uses for
+@@ -1735,13 +1744,12 @@ rest it is as quiet as the button was.
    `sidebarSessionBatchSize`, 3 to 50, set in the sections manager; the phone
    has no control and follows it). Unset, a project shows 7, 10 in VS Code,
    and VS Code's single-project flat mode 20. A run or a worktree spends one
@@ -473,72 +459,37 @@ index fe67c86c7..71e5d1300 100644
    controls change the logical list, not the viewport's bounded mounted window.
    Show more carries the collapsed-header activity indicator after its label,
    covering only the sessions it hides, including runs and worktree contents.
+@@ -2041,3 +2049,7 @@ from about 420 to 285 ms; time in tasks over 50 ms fell by 37 percent. What
+ still rebuilds the derived indexes at a turn's start and end is the ordering
+ store: a session going active and settling again publishes new ranks, and
+ group order reads those ranks too.
++
++### Why In work has its own page size and not the project batch
++
++In work lists the works the user is on now, ranked by what needs them, so it keeps its own shorter page whatever a project shows; reusing `sessionBatchSize` would tie the two together for someone who wants long project lists and a short In work block. The default and range live in `lib/sidebarSections.ts` beside the project batch's (`DEFAULT_WORK_PAGE_SIZE`, `WORK_PAGE_SIZE_MIN`, `WORK_PAGE_SIZE_MAX`, `clampWorkPageSize`), apart from both the store and the row model: the row model reads no store, and the Settings row's reset must not read the store's current value as its default. The page size is stored per surface, so a phone can keep a shorter page than a computer.
 diff --git a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-index 3ea17d3cf..057082cb8 100644
+index 67ddb5c98..9f7e61178 100644
 --- a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 +++ b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-@@ -175,7 +175,13 @@ type SessionProjectCollectionProps = {
-   };
- };
- 
--const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topology, view, actions }) => {
-+type VisibleSessionProjectsProps = SessionProjectCollectionProps & {
-+  /** In work's held order and its setter, owned by `SessionProjectCollection`. */
-+  heldWorkOrder: readonly string[] | null;
-+  setHeldWorkOrder: (order: readonly string[] | null) => void;
-+};
-+
-+const VisibleSessionProjects: React.FC<VisibleSessionProjectsProps> = ({ topology, view, actions, heldWorkOrder, setHeldWorkOrder }) => {
-   const { t } = useI18n();
-   const { alwaysShowActions, projectViewActions, rowActions, ...scrollerActions } = actions;
-   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
-@@ -451,13 +457,18 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-   const [heldProjectOrder, setHeldProjectOrder] = React.useState<readonly string[] | null>(null);
-   const shownProjectOrderRef = React.useRef<readonly string[]>([]);
-   const holdsProjectOrder = view.projectSortOrder === 'recent';
--  // In work holds its order the same way, and for a sharper reason: opening a
--  // work marks it read, which drops it a rank, so the row the user just
--  // clicked would leave the page and take another work's slot. The held order
--  // keeps the page as it was under the pointer or focus; leaving applies the
--  // live rank.
--  const [heldWorkOrder, setHeldWorkOrder] = React.useState<readonly string[] | null>(null);
-+  // In work's hold itself is owned above this component, so a remount of the
-+  // list cannot drop it; this ref only remembers the order it was showing for
-+  // the next enter.
-   const shownWorkOrderRef = React.useRef<readonly string[]>([]);
-+  // The hold stays while either the pointer or keyboard focus is inside the
-+  // list. A click moves focus to the composer before the pointer leaves, so
-+  // releasing on blur alone would drop the hold under the reader's cursor.
-+  const pointerInListRef = React.useRef(false);
-+  const focusInListRef = React.useRef(false);
-+  const releaseWorkHoldIfOutside = React.useCallback(() => {
-+    if (!pointerInListRef.current && !focusInListRef.current) setHeldWorkOrder(null);
-+  }, [setHeldWorkOrder]);
-   React.useEffect(() => {
-     if (!holdsProjectOrder) setHeldProjectOrder(null);
-   }, [holdsProjectOrder]);
-@@ -470,6 +481,20 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-   }, [orderedSectionsForRender]);
-   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
-   const showWorkSection = useSessionDisplayStore((state) => state.showWorkSection);
-+  const workPageSize = useSessionDisplayStore((state) => state.workPageSize);
-+  // A changed page size starts the block over, in the same render: an
-+  // expansion made at the old size would otherwise paint its larger count for
-+  // a frame before a passive effect cleared it.
-+  const [lastWorkPageSize, setLastWorkPageSize] = React.useState(workPageSize);
-+  if (lastWorkPageSize !== workPageSize) {
-+    setLastWorkPageSize(workPageSize);
-+    setVisibleActivityCountByKey((current) => {
-+      if (!current.has('activity:work')) return current;
-+      const next = new Map(current);
-+      next.delete('activity:work');
-+      return next;
-+    });
-+  }
-   const showPinnedSection = useSessionDisplayStore((state) => state.showPinnedSection);
-   const keepPinnedInPlace = useSessionDisplayStore((state) => state.keepPinnedInPlace);
-   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
-@@ -1226,7 +1251,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+@@ -67,7 +67,7 @@ import { DEFAULT_PIN_LIST, sidebarSectionReadsLiveState, sidebarSectionReadsPlan
+ import { useWorktreeVisibility } from '../works/useWorktreeVisibility';
+ import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
+ import { buildTimelineEntries } from './timelineEntries';
+-import { useInWorkOrder } from '@/hooks/useInWorkOrder';
++import { useInWorkOrder, useInWorkPage } from '@/hooks/useInWorkOrder';
+ import { getSessionLifecycleOrderValue } from '@/sync/session-ordering';
+ import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
+ import { useSidebarGroupStatus } from './useSidebarGroupStatus';
+@@ -274,7 +274,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+     }]))
+     : EMPTY_SEARCH_PROJECTS, [searchActive, topology.projects, view.homeDirectory]);
+   const [visibleSessionCountByGroup, setVisibleSessionCountByGroup] = React.useState<Map<string, number>>(new Map());
+-  const [visibleActivityCountByKey, setVisibleActivityCountByKey] = React.useState<Map<string, number>>(new Map());
++  const { visibleActivityCountByKey, setVisibleActivityCountByKey, workPageSize } = useInWorkPage();
+   const showMoreGroupSessions = React.useCallback((groupId: string, currentVisibleCount: number, increment = 7) => {
+     setVisibleSessionCountByGroup((current) => new Map(current).set(groupId, currentVisibleCount + increment));
+   }, []);
+@@ -1158,7 +1158,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
      draftsByGroupKey: draftPlacement.byGroupKey,
      movedSessionIds,
      movedGroupKeys,
@@ -547,68 +498,26 @@ index 3ea17d3cf..057082cb8 100644
      foldersMap,
      contentSearchResults: conversationResults,
      revealedSearchSections,
-@@ -1259,7 +1284,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+@@ -1190,7 +1190,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
      sessionBatchSize,
      runIndex,
      blocks: sidebarBlocks,
--  }), [blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, hiddenWorktreeGroupKeys, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
-+  }), [blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, hiddenWorktreeGroupKeys, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById, workPageSize]);
+-  }), [blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, listedSections, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, ownership.bySessionId, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
++  }), [blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, listedSections, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, ownership.bySessionId, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById, workPageSize]);
    React.useEffect(() => {
      onSearchMatchCountChange(searchTotalCount);
    }, [searchTotalCount, onSearchMatchCountChange]);
-@@ -1388,20 +1413,30 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-         className="contents"
-         onPointerEnter={(event) => {
-           if (event.pointerType !== 'mouse') return;
-+          pointerInListRef.current = true;
-           if (holdsProjectOrder) setHeldProjectOrder(shownProjectOrderRef.current);
-           setHeldWorkOrder(shownWorkOrderRef.current);
-         }}
-         onPointerLeave={() => {
-+          pointerInListRef.current = false;
-           setHeldProjectOrder(null);
--          setHeldWorkOrder(null);
-+          releaseWorkHoldIfOutside();
-+        }}
-+        onFocus={() => {
-+          focusInListRef.current = true;
-+          setHeldWorkOrder(shownWorkOrderRef.current);
-         }}
--        onFocus={() => setHeldWorkOrder(shownWorkOrderRef.current)}
-         onBlur={(event) => {
-           // React's blur bubbles from every descendant; moving between rows
--          // keeps the hold, leaving the list releases it.
-+          // keeps the hold, leaving the list releases it. Opening a work takes
-+          // focus to the composer while the pointer is still on the row, and
-+          // the hold has to survive that: the reader is looking at the row they
-+          // just clicked, not at a list they left.
-           // SAFETY: a React focus event's relatedTarget is the node that took
-           // or lost focus, or null when focus left the document.
--          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeldWorkOrder(null);
-+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-+          focusInListRef.current = false;
-+          releaseWorkHoldIfOutside();
-         }}
-       >
-         {view.renderList
-@@ -1416,5 +1451,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
- export const SessionProjectCollection: React.FC<SessionProjectCollectionProps> = (props) => {
-   const [shown, setShown] = React.useState(props.view.isVisible);
-   if (props.view.isVisible && !shown) setShown(true);
--  return shown ? <VisibleSessionProjects {...props} /> : null;
-+  // In work holds its order and page while the pointer or focus is inside the
-+  // list, for a sharper reason than Recent: opening a work marks it read, which
-+  // drops it a rank, so the row the user just clicked could fall past the
-+  // block's page and another work would take its slot. The state lives here
-+  // because opening a work remounts the list, and the hold has to outlive that
-+  // remount to keep the clicked row where it was.
-+  const [heldWorkOrder, setHeldWorkOrder] = React.useState<readonly string[] | null>(null);
-+  return shown
-+    ? <VisibleSessionProjects {...props} heldWorkOrder={heldWorkOrder} setHeldWorkOrder={setHeldWorkOrder} />
-+    : null;
- };
+@@ -1236,7 +1236,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+     view.emptyState,
+     view.searchEmptyState,
+     visibleSessionCountByGroup,
+-    visibleActivityCountByKey,
++    visibleActivityCountByKey, setVisibleActivityCountByKey,
+     projectView.collapsedActivities,
+     setCollapsedActivities,
+     singleProjectMode,
 diff --git a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
-index 038abac13..eb1fb0635 100644
+index edc8ebef4..3d0c8f254 100644
 --- a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
 +++ b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
 @@ -338,12 +338,82 @@ describe('buildSessionSidebarRowModel', () => {
@@ -700,91 +609,65 @@ index 038abac13..eb1fb0635 100644
    });
  
 diff --git a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
-index 3758faf06..efa707a05 100644
+index d7902ba03..481cf6ab5 100644
 --- a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
 +++ b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
-@@ -20,6 +20,7 @@ import type { SidebarSessionLocation } from './recent/sessionLocation';
- import { SIDEBAR_SESSION_BATCH_DEFAULT } from '@/lib/sidebarSections';
+@@ -17,7 +17,7 @@ import type { DirectoryOwner } from './sessions/sessionOwnership';
+ import type { ConversationResult } from '@/hooks/useConversationSearch';
+ import { conversationContextFromLocation, type ConversationResultContext, type ConversationResultProject } from '@/components/search/conversationResultContext';
+ import type { SidebarSessionLocation } from './recent/sessionLocation';
+-import { SIDEBAR_SESSION_BATCH_DEFAULT } from '@/lib/sidebarSections';
++import { DEFAULT_WORK_PAGE_SIZE, SIDEBAR_SESSION_BATCH_DEFAULT } from '@/lib/sidebarSections';
  import { splitTimelineDays, type TimelineActivity, type TimelineDay } from './timelineDates';
  import { gatherRunMembers } from './sessionSidebarZoneRuns';
-+import { DEFAULT_WORK_PAGE_SIZE } from '@/lib/workPageSize';
  
- export type SessionSidebarActivityItem = {
-   node: SessionNode;
-@@ -136,6 +137,12 @@ export type SessionSidebarRowModelArgs = {
+@@ -135,7 +135,7 @@ export type SessionSidebarRowModelArgs = {
+   draftsByGroupKey?: ReadonlyMap<string, readonly SessionDraft[]>;
    movedSessionIds?: ReadonlySet<string>;
    movedGroupKeys?: ReadonlySet<string>;
-   detailedZoneRows?: boolean; showSubagentSessions?: boolean;
-+  /**
-+   * Works the In work block opens with, and how many Show more adds again: a
-+   * run, a worktree or a draft spends one slot. Defaults to
-+   * `DEFAULT_WORK_PAGE_SIZE`; a search lists every match.
-+   */
-+  workPageSize?: number;
+-  detailedZoneRows?: boolean; showSubagentSessions?: boolean;
++  detailedZoneRows?: boolean; showSubagentSessions?: boolean; workPageSize?: number;
    foldersMap: SessionFoldersMap;
    contentSearchResults?: readonly ConversationResult[];
    revealedSearchSections?: ReadonlySet<SearchResultSection>;
-@@ -174,6 +181,12 @@ export type SessionSidebarRowModelArgs = {
-   hideDirectoryControls: boolean;
-   projectsCaption?: boolean;
-   projectsCaptionAtTop?: boolean;
-+  /**
-+   * How many works a list shows before Show more, and how many more each
-+   * Show more adds: in projects, worktrees, Pinned and the user's sections.
-+   * Unset, a project shows 7 (10 in VS Code); Chats, In work (`workPageSize`)
-+   * and the list by time keep their own reveal.
-+   */
-   sessionBatchSize?: number;
-   runIndex?: MultiRunIndex;
-   blocks?: readonly SessionSidebarBlock[];
-@@ -912,8 +925,12 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+@@ -902,8 +902,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
    );
  
    const zoneBatchSize = args.sessionBatchSize ?? (args.hideDirectoryControls ? 10 : SESSIONS_INITIAL_LIMIT);
 -  const limitZoneEntries = (entries: readonly SessionSidebarWorkEntry[], containerKey: string) => {
 -    const requested = Math.max(zoneBatchSize, args.visibleCountByContainer.get(containerKey) ?? zoneBatchSize);
-+  /**
-+   * The works a zone shows before Show more. A run spends one slot whatever
-+   * its lane count (its members already sit together), and so does a worktree.
-+   */
 +  const limitZoneEntries = (entries: readonly SessionSidebarWorkEntry[], containerKey: string, batchSize: number) => {
 +    const requested = Math.max(batchSize, args.visibleCountByContainer.get(containerKey) ?? batchSize);
      let slots = 0;
      let lastRunKey: string | undefined;
      let cut = entries.length;
-@@ -931,10 +948,20 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+@@ -921,10 +921,10 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
      return { shown: entries.slice(0, cut), hidden: entries.slice(cut), requested, shownCount: slots };
    };
  
 -  const appendWorkEntries = (allEntries: readonly SessionSidebarWorkEntry[], containerKey: string, zoneScopeKey: string | undefined, limited = false, preGathered = false): void => {
-+  /**
-+   * Works in a zone, in order. Consecutive session works go through one call,
-+   * so the lanes of a multi-run among them still collapse into one run row; a
-+   * worktree work is its group row with its sessions under it, naming its
-+   * project and kept out of the drag sort. `batchSize` gives the zone a first
-+   * page, one slot per work, run or draft, and Show more adds the same number
-+   * again; without it, or during a search, every work is listed. `preGathered`
-+   * says the entries already hold each run's members together.
-+   */
 +  const appendWorkEntries = (allEntries: readonly SessionSidebarWorkEntry[], containerKey: string, zoneScopeKey: string | undefined, batchSize?: number, preGathered = false): void => {
      const gathered = preGathered ? allEntries : gatherRunMembers(allEntries, runKeyOfEntry);
-+    const limited = batchSize !== undefined;
-     const { shown: entries, hidden, requested, shownCount } = limited && !search
+-    const { shown: entries, hidden, requested, shownCount } = limited && !search
 -      ? limitZoneEntries(gathered, containerKey)
++    const { shown: entries, hidden, requested, shownCount } = batchSize !== undefined && !search
 +      ? limitZoneEntries(gathered, containerKey, batchSize)
        : { shown: gathered, hidden: EMPTY_WORK_ENTRIES, requested: 0, shownCount: 0 };
      let pending: SessionSidebarActivityItem[] = [];
      const flush = (): void => {
-@@ -960,7 +987,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+@@ -948,9 +948,9 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+       });
+     }
      flush();
-     if (!limited || search) return;
+-    if (!limited || search) return;
++    if (batchSize === undefined || search) return;
      const more = hidden.length > 0;
 -    const fewer = requested > zoneBatchSize && shownCount > zoneBatchSize;
 +    const fewer = requested > batchSize && shownCount > batchSize;
      if (!more && !fewer) return;
      const hiddenNodes = hidden.flatMap((entry) => (
        entry.kind === 'session' ? [entry.item.node]
-@@ -973,7 +1000,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+@@ -963,7 +963,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
        selectionDescendantIds.push(...indexed.preorderIds);
        appendFoldedSelection(hiddenNodes, indexed, selectionPoolOffset, zoneScopeKey, false);
      }
@@ -793,15 +676,13 @@ index 3758faf06..efa707a05 100644
    };
  
    let pageRowCount = 0;
-@@ -996,13 +1023,15 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+@@ -986,13 +986,13 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
      const collapsed = appendActivityHeader('pinned');
      if (collapsed) return;
      const entries: readonly SessionSidebarWorkEntry[] = [...pinnedItems.map((item) => ({ kind: 'session' as const, item })), ...pinnedWorktrees];
 -    appendWorkEntries(entries, PINNED_ZONE_KEY, PINNED_ZONE_KEY, true);
 +    appendWorkEntries(entries, PINNED_ZONE_KEY, PINNED_ZONE_KEY, zoneBatchSize);
    };
-+  // In work pages by its own setting, not by the project batch size: it lists
-+  // what the user is on now, ranked by what needs them.
    const appendWork = (): void => {
      const workEntries = args.workEntries ?? [];
      if (workEntries.length === 0) return;
@@ -811,8 +692,8 @@ index 3758faf06..efa707a05 100644
    };
    const appendCustom = (block: Extract<SessionSidebarBlock, { kind: 'custom' }>): void => {
      const entries = block.entries;
-@@ -1014,7 +1043,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
-       push({ kind: 'empty', key: `activity:${activityKey}:empty`, estimateSize: STATUS_ESTIMATE, emptyKind: 'section' });
+@@ -1004,7 +1004,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+       push({ kind: 'empty', key: `activity:${activityKey}:empty`, estimateSize: STATUS_ESTIMATE, emptyKind: block.pending ? `section-${block.pending}` : 'section' });
        return;
      }
 -    appendWorkEntries(entries, `activity:${activityKey}`, `activity:${activityKey}`, true);
@@ -820,7 +701,7 @@ index 3758faf06..efa707a05 100644
    };
  
    const selectedSection = args.singleProjectMode
-@@ -1114,7 +1143,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+@@ -1099,7 +1099,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
            }
            for (const section of splitTimelineDays(gatherRunMembers(entries, runKeyOfEntry), args.timelineTodayStart ?? 0, runKeyOfEntry)) {
              if (section.headed) push({ kind: 'date-header', key: keyFor(`activity:timeline:date:${section.day?.dayKey ?? 'none'}`), estimateSize: DATE_HEADER_ESTIMATE, day: section.day, detailed: args.detailedZoneRows === true });
@@ -829,14 +710,113 @@ index 3758faf06..efa707a05 100644
            }
          }
        }
+diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
+index a7c323854..7936d7832 100644
+--- a/packages/ui/src/hooks/DOCUMENTATION.md
++++ b/packages/ui/src/hooks/DOCUMENTATION.md
+@@ -75,6 +75,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
+ - The OpenChamber server alone decides whether a voice-list read carries the stored speech key (`packages/web/server/lib/tts/DOCUMENTATION.md`); the client holds no approvals, and the read names only the address. Opening the page, leaving the URL field and switching runtimes send only that read. Saving a key names the committed address, and only while the field shows it. The action beside a failed read and Preview send a separate approval first, with the id of the key the server last named on this runtime (`lib/voice/speechServerKey.ts`); without an id there is no known key to approve. A failed or refused approval still lets Retry read again, without the key. These two approve only the typed key: approving an OpenCode provider's key is the job of the Key choice's own action, which names the provider and the server, so a Retry never records one.
+ - Settings reads available OpenCode providers even before any approval exists. Only the committed address's HTTP(S) origin is sent in the lookup query. If the address has no valid origin, the query parameter is omitted. Voice requests skip that lookup when a typed key takes priority, the choice is None, or no provider approval applies to the requested origin. The built-in OpenCode `public` placeholder does not appear in Settings.
+ - `useInWorkOrder` ranks the sidebar's In work block by what needs the user and holds its order under a mouse pointer or keyboard focus; the rules are in `components/session/sidebar/DOCUMENTATION.md` (In work). It owns the hold's DOM checks: a one-time document `focusin` listener after a blur, and a layout effect that checks the held focus is still there after the live facts or session records change.
++- `useInWorkPage` owns the sidebar zones' Show more counts and reads the In work page size. A changed page size drops In work's count while the hook renders (state adjusted during render, not an effect), so the block starts over at the new size and an expansion made at the old size never paints for a frame; other zones keep theirs.
+ - `useGrowingList` mounts a long picker list in steps as its end comes into view, so pickers need no pages.
+ 
+ ### Polling and control-stream synchronization
+diff --git a/packages/ui/src/hooks/useInWorkOrder.test.tsx b/packages/ui/src/hooks/useInWorkOrder.test.tsx
+index d4a3ad9e2..e28f0d635 100644
+--- a/packages/ui/src/hooks/useInWorkOrder.test.tsx
++++ b/packages/ui/src/hooks/useInWorkOrder.test.tsx
+@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+ import type { Session } from '@/lib/opencode/model';
+ import { replaceGlobalSessionStatusById } from '@/sync/global-session-status';
+ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
++import { DEFAULT_WORK_PAGE_SIZE } from '@/lib/sidebarSections';
++import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+ import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
+ import type { SidebarWorkRef } from '@/components/session/sidebar/works/sidebarWorks';
+-import { nextInWorkHold, RELEASED_IN_WORK_HOLD, useInWorkOrder } from './useInWorkOrder';
++import { nextInWorkHold, RELEASED_IN_WORK_HOLD, useInWorkOrder, useInWorkPage } from './useInWorkOrder';
+ 
+ const record = (id: string): Session => ({
+   id, projectID: 'p', directory: '/repo', title: id, cost: 0,
+@@ -22,10 +24,12 @@ const keys = (refs: readonly SidebarWorkRef[]) => refs.map((entry) => entry.key)
+ let dom: ReturnType<typeof installHookTestDom>;
+ let root: ReturnType<typeof createRoot>;
+ let order: ReturnType<typeof useInWorkOrder>;
++let page: ReturnType<typeof useInWorkPage>;
+ const shownKeysRef: React.RefObject<readonly string[]> = { current: [] };
+ 
+ const Harness = () => {
+   order = useInWorkOrder({ enabled: true, sessionById, childrenMap, shownKeysRef, holdProjects: () => undefined });
++  page = useInWorkPage();
+   return null;
+ };
+ 
+@@ -33,6 +37,7 @@ const shown = () => order.hold(order.rank(lifecycle));
+ 
+ beforeEach(async () => {
+   replaceGlobalSessionStatusById(new Map());
++  useSessionDisplayStore.setState({ workPageSize: DEFAULT_WORK_PAGE_SIZE, workPageSizeOwner: null });
+   dom = installHookTestDom();
+   root = createRoot(dom.container);
+   await act(async () => root.render(<Harness />));
+@@ -57,6 +62,16 @@ test('a work whose turn just finished ranks unread even while the sidebar keeps
+   expect(keys(shown())).toEqual(['session:c', 'session:a', 'session:b']);
+ });
+ 
++test('changing the page size drops an In work expansion in the same render', async () => {
++  await act(async () => page.setVisibleActivityCountByKey(new Map([['activity:work', 14]])));
++  expect(page.visibleActivityCountByKey.get('activity:work')).toBe(14);
++
++  await act(async () => useSessionDisplayStore.getState().setWorkPageSize(3));
++
++  expect(page.workPageSize).toBe(3);
++  expect(page.visibleActivityCountByKey.has('activity:work')).toBe(false);
++});
++
+ describe('nextInWorkHold', () => {
+   const shownKeys = ['session:a', 'session:b'];
+   const live = ['session:b', 'session:a'];
+diff --git a/packages/ui/src/hooks/useInWorkOrder.ts b/packages/ui/src/hooks/useInWorkOrder.ts
+index 844208d40..9db4d3efe 100644
+--- a/packages/ui/src/hooks/useInWorkOrder.ts
++++ b/packages/ui/src/hooks/useInWorkOrder.ts
+@@ -4,6 +4,7 @@ import { buildInWorkAttention } from '@/components/session/sidebar/sections/work
+ import { useSidebarAttentionFacts } from '@/components/session/sidebar/sections/useSidebarLiveFacts';
+ import { orderInWorkWorksByAttention, type SidebarWorkRef } from '@/components/session/sidebar/works/sidebarWorks';
+ import { holdOrder } from '@/components/session/sidebar/list/projectSort';
++import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+ 
+ type InWorkHold = {
+   pointer: boolean;
+@@ -114,3 +115,18 @@ export const useInWorkOrder = ({ enabled, sessionById, childrenMap, shownKeysRef
+   }), [apply, holdProjects]);
+   return React.useMemo(() => ({ rank, hold, holdProps }), [hold, holdProps, rank]);
+ };
++
++export const useInWorkPage = () => {
++  const workPageSize = useSessionDisplayStore((state) => state.workPageSize);
++  const [visibleActivityCountByKey, setVisibleActivityCountByKey] = React.useState<Map<string, number>>(new Map());
++  const [pageSizeShown, setPageSizeShown] = React.useState(workPageSize);
++  if (pageSizeShown !== workPageSize) {
++    setPageSizeShown(workPageSize);
++    if (visibleActivityCountByKey.has('activity:work')) {
++      const next = new Map(visibleActivityCountByKey);
++      next.delete('activity:work');
++      setVisibleActivityCountByKey(next);
++    }
++  }
++  return { visibleActivityCountByKey, setVisibleActivityCountByKey, workPageSize };
++};
 diff --git a/packages/ui/src/lib/i18n/messages/ar.settings.ts b/packages/ui/src/lib/i18n/messages/ar.settings.ts
-index 42ede764d..b446d32c0 100644
+index 7f9622361..a0e149b6f 100644
 --- a/packages/ui/src/lib/i18n/messages/ar.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/ar.settings.ts
-@@ -1147,6 +1147,10 @@ export const settingsDict = {
+@@ -1150,6 +1150,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'الجلسات قيد العمل',
    'settings.openchamber.sessionWork.info': 'قسم في الشريط الجانبي أسفل المحادثات للجلسات التي تعمل عليها. تظهر الجلسة هنا عند إرسال رسالة فيها. افتراضيًا، تظهر في هذا القسم فقط. لعرضها في مشروعها كذلك، افتح «تخصيص الأقسام…» من قائمة الشريط الجانبي وفعّل «في المشاريع أيضاً» في صف «قيد العمل». على الهاتف، فعّل «إظهار العمل الجاري تحت المشاريع أيضًا» من قائمة الشريط الجانبي. في VS Code تظهر الجلسات دائمًا ضمن مشاريعها. علّم الجلسة كمنتهية باستخدام علامة الصح أو قائمة الجلسة. عندما تبدو الجولة نهايةً للعمل، تتحول علامة الصح إلى الرمادي كتلميح.',
    'settings.openchamber.sessionWork.field.enabled': 'إظهار الجلسات قيد العمل',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': 'الأعمال المعروضة في "قيد العمل"',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'عدد الأعمال التي تُفتح بها كتلة "قيد العمل". يعرض زر "عرض المزيد" العدد نفسه مرة أخرى.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'عدد الأعمال المعروضة في "قيد العمل"',
@@ -845,13 +825,14 @@ index 42ede764d..b446d32c0 100644
    'settings.openchamber.sessionRetention.tooltip': 'يؤرشف الجلسات غير المؤرشفة أو يحذفها بناءً على آخر نشاط. يحتفظ بآخر 5 جلسات، والجلسة المفتوحة، والجلسات قيد التشغيل، والجلسات المثبّتة. تبقى أيضًا الجلسات في قسم «قيد العمل» ما لم تُضمّنها. تُحفظ الجلسات المؤرشفة. يُحتفظ بالجلسة الأم إذا كان حذفها سيحذف أيضًا جلسة فرعية محمية. عند تشغيل التنظيف التلقائي، لا تُحتسب ضمن المدة الأيام التي يكون فيها OpenChamber مغلقًا أو دون استخدام.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'تفعيل التنظيف التلقائي',
 diff --git a/packages/ui/src/lib/i18n/messages/de.settings.ts b/packages/ui/src/lib/i18n/messages/de.settings.ts
-index 50329658e..fed59567e 100644
+index 71342ef15..314837437 100644
 --- a/packages/ui/src/lib/i18n/messages/de.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/de.settings.ts
-@@ -1106,6 +1106,10 @@ export const settingsDict = {
+@@ -1109,6 +1109,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'Sitzungen in Arbeit',
    'settings.openchamber.sessionWork.info': 'Ein Bereich in der Seitenleiste unter den Chats für die Sitzungen, an denen Sie arbeiten. Eine Sitzung erscheint dort, sobald Sie eine Nachricht senden. Standardmäßig wird sie nur in diesem Bereich angezeigt. Damit sie auch in ihrem Projekt erscheint, öffnen Sie im Seitenleistenmenü „Abschnitte anpassen…“ und aktivieren Sie bei „In Arbeit“ die Option „Auch in Projekten“. Auf dem Telefon aktivieren Sie im Seitenleistenmenü „In Arbeit auch unter Projekten zeigen“. In VS Code werden Sitzungen immer in ihren Projekten angezeigt. Markieren Sie eine Sitzung über den Haken oder das Sitzungsmenü als erledigt. Sieht ein Durchgang nach dem Ende der Arbeit aus, wird der Haken als Hinweis grau.',
    'settings.openchamber.sessionWork.field.enabled': 'Sitzungen in Arbeit anzeigen',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': 'Angezeigte Arbeiten in „In Arbeit“',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Wie viele Arbeiten der Block „In Arbeit“ beim Öffnen zeigt. „Mehr anzeigen“ zeigt erneut dieselbe Anzahl.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Anzahl der angezeigten Arbeiten in „In Arbeit“',
@@ -860,13 +841,14 @@ index 50329658e..fed59567e 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archiviert oder löscht nicht archivierte Sitzungen anhand ihrer letzten Aktivität. Behält die 5 neuesten Sitzungen, die geöffnete Sitzung sowie laufende und angeheftete Sitzungen. Sitzungen im Bereich „In Arbeit“ bleiben ebenfalls erhalten, sofern Sie sie nicht einbeziehen. Archivierte Sitzungen bleiben erhalten. Eine übergeordnete Sitzung bleibt erhalten, wenn ihre Löschung auch eine geschützte untergeordnete Sitzung löschen würde. Solange die automatische Bereinigung aktiv ist, zählen Tage, an denen OpenChamber geschlossen ist oder nicht benutzt wird, nicht zur Aufbewahrungsdauer.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Automatische Bereinigung aktivieren',
 diff --git a/packages/ui/src/lib/i18n/messages/en.settings.ts b/packages/ui/src/lib/i18n/messages/en.settings.ts
-index 80f5b76fe..a2e33ce31 100644
+index 491496a61..70800d323 100644
 --- a/packages/ui/src/lib/i18n/messages/en.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/en.settings.ts
-@@ -1147,6 +1147,10 @@ export const settingsDict = {
+@@ -1150,6 +1150,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'Sessions in work',
    'settings.openchamber.sessionWork.info': 'A block in the sidebar, under Chats, for the sessions you\'re working in. A session goes there when you send a message in it. By default, it appears only in this block; to keep it in its project too, open "Customize sections…" in the sidebar menu and turn on "Also in projects" on In work. On a phone, turn on "Also show in work under projects" in the sidebar menu. VS Code always shows sessions in their projects. Mark a session done with the check or the session menu. When a turn looks like the end of the work, the check turns grey as a hint.',
    'settings.openchamber.sessionWork.field.enabled': 'Show sessions in work',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': 'Works shown in In work',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'How many works the In work block opens with. Show more reveals the same number again.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Number of works shown in In work',
@@ -875,13 +857,14 @@ index 80f5b76fe..a2e33ce31 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archives or deletes unarchived sessions based on last activity. Keeps the 5 most recent sessions, the open session, running sessions and pinned sessions. Sessions in the In work block are kept too unless you include them. Archived sessions are kept. A parent is kept if deleting it would also delete a protected child. While automatic cleanup is on, days when OpenChamber is closed or left untouched don\'t count toward the period.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Enable auto-cleanup',
 diff --git a/packages/ui/src/lib/i18n/messages/es.settings.ts b/packages/ui/src/lib/i18n/messages/es.settings.ts
-index b7b1353ff..35c808f4c 100644
+index eb4e2bf53..eda85939a 100644
 --- a/packages/ui/src/lib/i18n/messages/es.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/es.settings.ts
-@@ -1115,6 +1115,10 @@ export const settingsDict = {
+@@ -1118,6 +1118,11 @@ export const settingsDict = {
    "settings.openchamber.sessionWork.title": "Sesiones en curso",
    "settings.openchamber.sessionWork.info": "Un bloque en la barra lateral, debajo de los chats, para las sesiones en las que estás trabajando. La sesión aparece ahí cuando envías un mensaje. De forma predeterminada, solo aparece en este bloque. Para mantenerla también en su proyecto, abre «Personalizar secciones…» en el menú de la barra lateral y activa «También en proyectos» en «En curso». En un teléfono, activa «Mostrar también lo que está en curso bajo los proyectos» en el menú de la barra lateral. En VS Code, las sesiones siempre se muestran en sus proyectos. Márcala como terminada con la marca o el menú de la sesión. Cuando un turno parece el final del trabajo, la marca se vuelve gris como pista.",
    "settings.openchamber.sessionWork.field.enabled": "Mostrar sesiones en curso",
++
 +  "settings.openchamber.sessionWork.field.sessionsShownInWork": "Trabajos mostrados en «En curso»",
 +  "settings.openchamber.sessionWork.field.sessionsShownInWorkInfo": "Cuántos trabajos muestra el bloque «En curso» al abrirse. «Mostrar más» revela la misma cantidad otra vez.",
 +  "settings.openchamber.sessionWork.field.sessionsShownInWorkAria": "Número de trabajos mostrados en «En curso»",
@@ -890,13 +873,14 @@ index b7b1353ff..35c808f4c 100644
    "settings.openchamber.sessionRetention.tooltip": "Archiva o elimina sesiones no archivadas según su última actividad. Conserva las 5 sesiones más recientes, la sesión abierta, las sesiones en ejecución y las ancladas. Las sesiones del bloque «En curso» también se conservan, salvo que las incluyas. Las sesiones archivadas se conservan. Una sesión principal se conserva si eliminarla también eliminaría una sesión secundaria protegida. Con la limpieza automática activada, los días en que OpenChamber está cerrado o sin usar no cuentan para el periodo.",
    "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Habilitar limpieza automática",
 diff --git a/packages/ui/src/lib/i18n/messages/fr.settings.ts b/packages/ui/src/lib/i18n/messages/fr.settings.ts
-index c9e70e787..674275f8e 100644
+index 6748b544f..16500457f 100644
 --- a/packages/ui/src/lib/i18n/messages/fr.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/fr.settings.ts
-@@ -1018,6 +1018,10 @@ export const settingsDict = {
+@@ -1021,6 +1021,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'Sessions en cours',
    'settings.openchamber.sessionWork.info': 'Un bloc dans la barre latérale, sous les discussions, pour les sessions sur lesquelles vous travaillez. Une session y apparaît dès que vous lui envoyez un message. Par défaut, elle apparaît uniquement dans ce bloc. Pour la garder aussi dans son projet, ouvrez « Personnaliser les sections… » dans le menu de la barre latérale et activez « Aussi dans les projets » sur la ligne « En cours ». Sur un téléphone, activez « Afficher aussi le travail en cours sous les projets » dans le menu de la barre latérale. Dans VS Code, les sessions restent toujours dans leur projet. Marquez une session comme terminée avec la coche ou son menu. Quand un tour ressemble à la fin du travail, la coche devient grise en guise d’indice.',
    'settings.openchamber.sessionWork.field.enabled': 'Afficher les sessions en cours',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': 'Travaux affichés dans « En cours »',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Combien de travaux le bloc « En cours » affiche à l’ouverture. « Afficher plus » en révèle autant à nouveau.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Nombre de travaux affichés dans « En cours »',
@@ -905,13 +889,14 @@ index c9e70e787..674275f8e 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archive ou supprime les sessions non archivées selon leur dernière activité. Conserve les 5 sessions les plus récentes, la session ouverte, les sessions en cours d’exécution et les sessions épinglées. Les sessions du bloc « En cours » sont aussi conservées, sauf si vous les incluez. Les sessions archivées sont conservées. Une session parente est conservée si sa suppression supprimerait aussi une session enfant protégée. Quand le nettoyage automatique est activé, les jours où OpenChamber est fermé ou inutilisé ne comptent pas dans la période de conservation.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Activer le nettoyage automatique',
 diff --git a/packages/ui/src/lib/i18n/messages/he.settings.ts b/packages/ui/src/lib/i18n/messages/he.settings.ts
-index e3dd8c02c..cdf1fb882 100644
+index 1edfc4c83..224d48e6f 100644
 --- a/packages/ui/src/lib/i18n/messages/he.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/he.settings.ts
-@@ -1147,6 +1147,10 @@ export const settingsDict = {
+@@ -1150,6 +1150,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'הפעלות בעבודה',
    'settings.openchamber.sessionWork.info': 'אזור בסרגל הצד, מתחת לצ\'אטים, להפעלות שבהן עובדים. הפעלה מופיעה כאן כששולחים בה הודעה. כברירת מחדל היא מופיעה באזור הזה בלבד. כדי להציג אותה גם בפרויקט שלה, פתחו בתפריט סרגל הצד את „התאמת מקטעים…” והפעילו את „גם בפרויקטים” בשורה „בעבודה”. בטלפון, הפעילו בתפריט סרגל הצד את „להציג עבודה פעילה גם תחת הפרויקטים”. ב-VS Code ההפעלות מופיעות תמיד בפרויקטים שלהן. סמנו הפעלה כהושלמה באמצעות סימן הווי או תפריט ההפעלה. כשנראה שתור מסיים את העבודה, סימן הווי הופך לאפור כרמז.',
    'settings.openchamber.sessionWork.field.enabled': 'הצג הפעלות בעבודה',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': 'עבודות מוצגות ב"בעבודה"',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'כמה עבודות בלוק "בעבודה" מציג בפתיחה. "הצג עוד" חושף שוב את אותו מספר.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'מספר העבודות המוצגות ב"בעבודה"',
@@ -920,13 +905,14 @@ index e3dd8c02c..cdf1fb882 100644
    'settings.openchamber.sessionRetention.tooltip': 'מעביר לארכיון או מוחק הפעלות שלא בארכיון לפי הפעילות האחרונה. שומר את 5 ההפעלות האחרונות, את ההפעלה הפתוחה, הפעלות שרצות והפעלות מוצמדות. גם הפעלות באזור „בעבודה” נשמרות, אלא אם כוללים אותן. הפעלות בארכיון נשמרות. הפעלת אב נשמרת אם מחיקתה תמחק גם הפעלת צאצא מוגנת. כשהניקוי האוטומטי פועל, ימים שבהם OpenChamber סגור או לא בשימוש אינם נספרים בתקופה.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'הפעל ניקוי אוטומטי',
 diff --git a/packages/ui/src/lib/i18n/messages/ja.settings.ts b/packages/ui/src/lib/i18n/messages/ja.settings.ts
-index 174416852..cb95c383d 100644
+index b2480ce9a..b91dc8756 100644
 --- a/packages/ui/src/lib/i18n/messages/ja.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/ja.settings.ts
-@@ -1148,6 +1148,10 @@ export const settingsDict = {
+@@ -1151,6 +1151,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': '作業中のセッション',
    'settings.openchamber.sessionWork.info': '作業中のセッションを、サイドバーのチャットの下にまとめるブロックです。セッションでメッセージを送るとここに表示されます。既定ではこのブロックだけに表示されます。プロジェクトにも残すには、サイドバーのメニューで「セクションをカスタマイズ…」を開き、「作業中」の「プロジェクトにも」を有効にしてください。スマートフォンでは、サイドバーのメニューで「作業中の項目もプロジェクトの下に表示」を有効にしてください。VS Code では常にプロジェクト内にも表示されます。チェックまたはセッションメニューから完了にできます。ターンが作業の終わりに見えると、ヒントとしてチェックが灰色になります。',
    'settings.openchamber.sessionWork.field.enabled': '作業中のセッションを表示',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': '「作業中」に表示する作業',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '「作業中」ブロックを開いたときに表示する作業の数です。「さらに表示」で同じ数だけ追加表示します。',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '「作業中」に表示する作業の数',
@@ -935,13 +921,14 @@ index 174416852..cb95c383d 100644
    'settings.openchamber.sessionRetention.tooltip': '最終アクティビティに基づいて未アーカイブのセッションをアーカイブまたは削除します。最新5件、開いているセッション、実行中のセッション、ピン留めしたセッションは保持されます。「作業中」ブロックのセッションも、含める設定にしない限り保持されます。アーカイブ済みのセッションも保持されます。保護された子セッションまで削除される場合、親セッションは削除されません。自動クリーンアップがオンの間、OpenChamber を閉じている日や使っていない日は保持期間に数えません。',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '自動クリーンアップを有効化',
 diff --git a/packages/ui/src/lib/i18n/messages/ko.settings.ts b/packages/ui/src/lib/i18n/messages/ko.settings.ts
-index f22c28279..ae73b4c12 100644
+index b9f07490b..6f63199b8 100644
 --- a/packages/ui/src/lib/i18n/messages/ko.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/ko.settings.ts
-@@ -1115,6 +1115,10 @@ export const settingsDict = {
+@@ -1118,6 +1118,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': '작업 중인 세션',
    'settings.openchamber.sessionWork.info': '작업 중인 세션을 사이드바의 채팅 아래에 모아 두는 영역입니다. 세션에서 메시지를 보내면 이곳에 표시됩니다. 기본적으로 이 영역에만 표시됩니다. 프로젝트에도 표시하려면 사이드바 메뉴에서 "섹션 사용자 지정…"을 열고 "작업 중"의 "프로젝트에도"를 켜세요. 휴대폰에서는 사이드바 메뉴에서 "진행 중인 작업을 프로젝트 아래에도 표시"를 켜세요. VS Code에서는 항상 프로젝트에도 표시됩니다. 체크 표시나 세션 메뉴에서 완료로 표시할 수 있습니다. 턴이 작업의 끝처럼 보이면 힌트로 체크가 회색으로 바뀝니다.',
    'settings.openchamber.sessionWork.field.enabled': '작업 중인 세션 표시',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': '"작업 중"에 표시되는 작업',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '"작업 중" 블록을 열 때 표시할 작업 수입니다. "더 보기"를 누르면 같은 수만큼 더 표시합니다.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '"작업 중"에 표시되는 작업 수',
@@ -950,13 +937,14 @@ index f22c28279..ae73b4c12 100644
    'settings.openchamber.sessionRetention.tooltip': '마지막 활동을 기준으로 보관되지 않은 세션을 보관하거나 삭제합니다. 최근 세션 5개, 열려 있는 세션, 실행 중인 세션과 고정된 세션은 유지됩니다. "작업 중" 영역의 세션도 포함하도록 설정하지 않으면 유지됩니다. 보관된 세션도 유지됩니다. 상위 세션을 삭제하면 보호된 하위 세션도 삭제되는 경우 상위 세션을 유지합니다. 자동 정리가 켜져 있으면 OpenChamber가 닫혀 있거나 사용되지 않은 날은 보존 기간에 포함되지 않습니다.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '자동 정리 활성화',
 diff --git a/packages/ui/src/lib/i18n/messages/nl.settings.ts b/packages/ui/src/lib/i18n/messages/nl.settings.ts
-index 91bdefcbd..c6fdb3be8 100644
+index c95871164..aef8625d6 100644
 --- a/packages/ui/src/lib/i18n/messages/nl.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/nl.settings.ts
-@@ -1148,6 +1148,10 @@ export const settingsDict = {
+@@ -1151,6 +1151,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'Sessies in uitvoering',
    'settings.openchamber.sessionWork.info': 'Een blok in de zijbalk, onder Chats, voor de sessies waaraan u werkt. Een sessie verschijnt daar zodra u een bericht stuurt. Standaard staat ze alleen in dit blok. Om haar ook in haar project te tonen, opent u "Secties aanpassen…" in het zijbalkmenu en schakelt u bij "In bewerking" "Ook in projecten" in. Op een telefoon schakelt u "Werk in uitvoering ook onder projecten tonen" in via het zijbalkmenu. In VS Code verschijnen sessies altijd in hun projecten. Markeer een sessie als afgerond met het vinkje of via het sessiemenu. Als een beurt op het einde van het werk lijkt, wordt het vinkje grijs als hint.',
    'settings.openchamber.sessionWork.field.enabled': 'Sessies in uitvoering tonen',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': 'Getoond werk in "In bewerking"',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Hoeveel stuks werk het blok "In bewerking" bij openen toont. "Meer tonen" toont opnieuw hetzelfde aantal.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Aantal getoond werk in "In bewerking"',
@@ -965,13 +953,14 @@ index 91bdefcbd..c6fdb3be8 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archiveert of verwijdert niet-gearchiveerde sessies op basis van de laatste activiteit. Behoudt de 5 meest recente sessies, de geopende sessie, lopende sessies en vastgezette sessies. Sessies in het blok "In bewerking" blijven ook bewaard, tenzij u ze meeneemt. Gearchiveerde sessies blijven behouden. Een bovenliggende sessie blijft behouden als verwijderen daarvan ook een beschermde subsessie zou verwijderen. Zolang automatisch opschonen aan staat, tellen dagen waarop OpenChamber gesloten is of niet wordt gebruikt niet mee voor de bewaartermijn.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Automatisch opschonen aanzetten',
 diff --git a/packages/ui/src/lib/i18n/messages/pl.settings.ts b/packages/ui/src/lib/i18n/messages/pl.settings.ts
-index 622de8fb5..43a041ac5 100644
+index 9239516b5..82f91a622 100644
 --- a/packages/ui/src/lib/i18n/messages/pl.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/pl.settings.ts
-@@ -1161,6 +1161,10 @@ export const settingsDict = {
+@@ -1161,6 +1161,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'Sesje w toku',
    'settings.openchamber.sessionWork.info': 'Blok na pasku bocznym pod czatami, przeznaczony dla sesji, nad którymi pracujesz. Sesja pojawia się tam po wysłaniu wiadomości. Domyślnie jest widoczna tylko w tym bloku. Aby była widoczna również w swoim projekcie, otwórz „Dostosuj sekcje…” w menu paska bocznego i włącz „Także w projektach” przy „W toku”. Na telefonie włącz „Pokazuj też prace w toku pod projektami” w menu paska bocznego. W VS Code sesje są zawsze widoczne w projektach. Oznacz sesję jako gotową znacznikiem lub w jej menu. Gdy tura wygląda na koniec pracy, znacznik szarzeje jako podpowiedź.',
    'settings.openchamber.sessionWork.field.enabled': 'Pokazuj sesje w toku',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': 'Prace pokazywane w „W toku”',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Ile prac blok „W toku” pokazuje po otwarciu. „Pokaż więcej” odsłania ponownie tę samą liczbę.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Liczba prac pokazywanych w „W toku”',
@@ -980,13 +969,14 @@ index 622de8fb5..43a041ac5 100644
    'settings.openchamber.sessionRetention.toast.archivedCount': 'Zarchiwizowano {count} sesji',
    'settings.openchamber.sessionRetention.toast.deletedCount': 'Usunięto {count} sesji',
 diff --git a/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts b/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts
-index a62638101..272fea148 100644
+index d7d9842ef..bced5c074 100644
 --- a/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts
-@@ -1115,6 +1115,10 @@ export const settingsDict = {
+@@ -1118,6 +1118,11 @@ export const settingsDict = {
    "settings.openchamber.sessionWork.title": "Sessões em andamento",
    "settings.openchamber.sessionWork.info": "Um bloco na barra lateral, abaixo das conversas, para as sessões em que você está trabalhando. A sessão aparece ali assim que você envia uma mensagem. Por padrão, ela aparece somente nesse bloco. Para mantê-la também no projeto, abra 'Personalizar seções…' no menu da barra lateral e ative 'Também nos projetos' em 'Em andamento'. No celular, ative 'Mostrar também o que está em andamento nos projetos' no menu da barra lateral. No VS Code, as sessões sempre aparecem nos projetos. Marque uma sessão como concluída pelo check ou pelo menu. Quando um turno parece o fim do trabalho, o check fica cinza como dica.",
    "settings.openchamber.sessionWork.field.enabled": "Mostrar sessões em andamento",
++
 +  "settings.openchamber.sessionWork.field.sessionsShownInWork": "Trabalhos exibidos em “Em andamento”",
 +  "settings.openchamber.sessionWork.field.sessionsShownInWorkInfo": "Quantos trabalhos o bloco “Em andamento” mostra ao abrir. “Mostrar mais” revela a mesma quantidade novamente.",
 +  "settings.openchamber.sessionWork.field.sessionsShownInWorkAria": "Número de trabalhos exibidos em “Em andamento”",
@@ -995,13 +985,14 @@ index a62638101..272fea148 100644
    "settings.openchamber.sessionRetention.tooltip": "Arquiva ou exclui sessões não arquivadas com base na última atividade. Mantém as 5 sessões mais recentes, a sessão aberta, as sessões em execução e as fixadas. As sessões do bloco 'Em andamento' também ficam, a menos que você as inclua. As sessões arquivadas são mantidas. Uma sessão principal é mantida se sua exclusão também excluir uma sessão filha protegida. Com a limpeza automática ativada, dias em que o OpenChamber fica fechado ou sem uso não contam para o período.",
    "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Ativar limpeza automática",
 diff --git a/packages/ui/src/lib/i18n/messages/tr.settings.ts b/packages/ui/src/lib/i18n/messages/tr.settings.ts
-index 5b4b8ce47..f1f19257d 100644
+index b9320d704..ad4abe27f 100644
 --- a/packages/ui/src/lib/i18n/messages/tr.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/tr.settings.ts
-@@ -1120,6 +1120,10 @@ export const settingsDict = {
+@@ -1123,6 +1123,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': 'Devam eden oturumlar',
    'settings.openchamber.sessionWork.info': 'Üzerinde çalıştığınız oturumlar için kenar çubuğunda sohbetlerin altındaki bölüm. Bir oturum, mesaj gönderdiğinizde burada görünür. Varsayılan olarak yalnızca bu bölümde görünür. Projesinde de görünmesi için kenar çubuğu menüsünden "Bölümleri özelleştir…" penceresini açın ve "Devam eden" satırında "Projelerde de" seçeneğini açın. Telefonda kenar çubuğu menüsünden "Devam eden işleri projelerin altında da göster" seçeneğini açın. VS Code oturumları her zaman projelerinde gösterir. Onay işaretiyle veya oturum menüsünden tamamlandı olarak işaretleyin. Bir tur işin sonu gibi göründüğünde onay işareti ipucu olarak griye döner.',
    'settings.openchamber.sessionWork.field.enabled': 'Devam eden oturumları göster',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': '"Devam eden" bölümünde gösterilen işler',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '"Devam eden" bloğunun açılışta kaç iş göstereceği. "Daha fazla göster" aynı sayıyı yeniden gösterir.',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '"Devam eden" bölümünde gösterilen iş sayısı',
@@ -1010,13 +1001,14 @@ index 5b4b8ce47..f1f19257d 100644
    'settings.openchamber.sessionRetention.tooltip': 'Arşivlenmemiş oturumları son etkinliğe göre arşivler veya siler. En yeni 5 oturumu, açık oturumu, çalışan ve sabitlenen oturumları korur. "Devam eden" bölümündeki oturumlar da dahil etmediğiniz sürece korunur. Arşivlenmiş oturumlar korunur. Bir üst oturumun silinmesi korunan bir alt oturumu da silecekse üst oturum korunur. Otomatik temizleme açıkken OpenChamber\'ın kapalı olduğu veya kullanılmadığı günler süreye sayılmaz.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Otomatik temizlemeyi etkinleştir',
 diff --git a/packages/ui/src/lib/i18n/messages/uk.settings.ts b/packages/ui/src/lib/i18n/messages/uk.settings.ts
-index 9779f220b..a2435c6a4 100644
+index 9ff351179..6330489ad 100644
 --- a/packages/ui/src/lib/i18n/messages/uk.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/uk.settings.ts
-@@ -1115,6 +1115,10 @@ export const settingsDict = {
+@@ -1118,6 +1118,11 @@ export const settingsDict = {
    "settings.openchamber.sessionWork.title": "Сесії в роботі",
    "settings.openchamber.sessionWork.info": "Блок у сайдбарі під «Чатами» для сесій, у яких ви працюєте. Сесія з’являється там, щойно ви надсилаєте повідомлення. За замовчуванням вона відображається лише в цьому блоці. Щоб вона відображалася і у своєму проєкті, відкрийте «Налаштувати секції…» в меню сайдбара й увімкніть «Також у проєктах» у рядку «В роботі». На телефоні увімкніть «Також показувати роботу в проєктах» у меню сайдбара. У VS Code сесії завжди показуються у своїх проєктах. Позначте сесію як готову галочкою або в її меню. Коли хід схожий на завершення роботи, галочка сіріє як підказка.",
    "settings.openchamber.sessionWork.field.enabled": "Показувати сесії в роботі",
++
 +  "settings.openchamber.sessionWork.field.sessionsShownInWork": "Роботи, показані в «У роботі»",
 +  "settings.openchamber.sessionWork.field.sessionsShownInWorkInfo": "Скільки робіт блок «У роботі» показує під час відкриття. «Показати більше» відкриває знову ту саму кількість.",
 +  "settings.openchamber.sessionWork.field.sessionsShownInWorkAria": "Кількість робіт, показаних у блоці «У роботі»",
@@ -1025,13 +1017,14 @@ index 9779f220b..a2435c6a4 100644
    "settings.openchamber.sessionRetention.tooltip": "Архівує або видаляє неархівовані сесії за часом останньої активності. Зберігає 5 найновіших сесій, відкриту сесію, сесії, що виконуються, і закріплені сесії. Сесії в блоці «В роботі» теж зберігаються, якщо ви їх не включили. Архівні сесії зберігаються. Батьківська сесія залишається, якщо її видалення зачепить захищену дочірню. Поки автоматичне очищення увімкнене, дні, коли OpenChamber закритий або ним не користуються, до періоду не зараховуються.",
    "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Увімкнути автоматичне очищення",
 diff --git a/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts b/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts
-index 5ae856cda..1e2994b23 100644
+index 6f46c9a5c..2ec6069c4 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts
-@@ -1115,6 +1115,10 @@ export const settingsDict = {
+@@ -1118,6 +1118,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': '进行中的会话',
    'settings.openchamber.sessionWork.info': '侧边栏中位于聊天下方的区块，用于显示正在处理的会话。发送消息后，会话就会显示在这里。默认情况下，会话只显示在此区块中。若要同时在所属项目下显示，请在侧边栏菜单中打开“自定义分区…”，并在“进行中”一行开启“也在项目中”。在手机上，请在侧边栏菜单中开启“在项目下也显示进行中的工作”。VS Code 始终会在项目下显示会话。点击对勾或使用会话菜单可将会话标记为完成。当某一轮看起来像工作的结尾时，对勾会变灰作为提示。',
    'settings.openchamber.sessionWork.field.enabled': '显示进行中的会话',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': '“进行中”中显示的工作',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '“进行中”区块打开时显示的工作数量。“显示更多”会再次显示相同数量。',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '“进行中”中显示的工作数量',
@@ -1040,13 +1033,14 @@ index 5ae856cda..1e2994b23 100644
    'settings.openchamber.sessionRetention.tooltip': '根据最后活动时间归档或删除未归档的会话。保留最近 5 个会话、当前打开的会话、运行中的会话和已置顶的会话。“进行中”区块里的会话也会保留，除非你选择包含它们。已归档的会话会保留。如果删除父会话会同时删除受保护的子会话，则保留父会话。开启自动清理时，OpenChamber 关闭或未使用的日子不计入保留期限。',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '启用自动清理',
 diff --git a/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts b/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts
-index 5a86bd290..b218802ed 100644
+index 662a74100..cde63b599 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts
-@@ -1112,6 +1112,10 @@ export const settingsDict = {
+@@ -1115,6 +1115,11 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.title': '進行中的工作階段',
    'settings.openchamber.sessionWork.info': '側邊欄中位於聊天下方的區塊，用來顯示正在處理的工作階段。傳送訊息後，工作階段就會顯示在這裡。預設只會顯示在此區塊。若要同時顯示在所屬專案下，請在側邊欄選單中開啟「自訂區段…」，並在「進行中」一列開啟「也在專案中」。在手機上，請在側邊欄選單中開啟「在專案下也顯示進行中的工作」。VS Code 一律會在專案下顯示工作階段。點選勾號或使用工作階段選單即可將其標記為完成。當某一輪看起來像工作的結尾時，勾號會變灰作為提示。',
    'settings.openchamber.sessionWork.field.enabled': '顯示進行中的工作階段',
++
 +  'settings.openchamber.sessionWork.field.sessionsShownInWork': '「進行中」中顯示的工作',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '「進行中」區塊開啟時顯示的工作數量。「顯示更多」會再次顯示相同數量。',
 +  'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '「進行中」中顯示的工作數量',
@@ -1055,7 +1049,7 @@ index 5a86bd290..b218802ed 100644
    'settings.openchamber.sessionRetention.tooltip': '根據最後活動時間封存或刪除未封存的工作階段。保留最近 5 個工作階段、目前開啟的工作階段、執行中的工作階段及已釘選的工作階段。「進行中」區塊裡的工作階段也會保留，除非你選擇包含它們。已封存的工作階段會保留。如果刪除父工作階段會同時刪除受保護的子工作階段，則保留父工作階段。開啟自動清理時，OpenChamber 關閉或未使用的日子不計入保留期限。',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '啟用自動清理',
 diff --git a/packages/ui/src/lib/settings/DOCUMENTATION.md b/packages/ui/src/lib/settings/DOCUMENTATION.md
-index a380f9189..cb647fceb 100644
+index a380f9189..c97258a69 100644
 --- a/packages/ui/src/lib/settings/DOCUMENTATION.md
 +++ b/packages/ui/src/lib/settings/DOCUMENTATION.md
 @@ -18,8 +18,8 @@
@@ -1065,7 +1059,7 @@ index a380f9189..cb647fceb 100644
 -- **Per-surface profile fields** (`perSurface: true`) are a fixed, owner-decided set: the theme ids and mode, the chat-layout switches that depend on screen size, the typography sizes, and the sessions sidebar view mode (`sidebarViewMode`: every kind defaults to the timeline, VS Code always renders the grouped projects view, and a choice made on one kind must not flip another), the List view's session layout (`sidebarListSessionGrouping`: by project or by time) and its section and row toggles (`sidebarShowChatsSection`, `sidebarShowWorkSection`, `sidebarShowPinnedSection`, `sidebarDetailedZoneRows`), and which of the user's own sidebar sections the surface hides (`sidebarHiddenSections`; the sections themselves, `sidebarSections`, are one arrangement for every surface). A change made on one surface kind is stored for that kind only: every settings request carries the client's kind as the `surface` query parameter, never a header, so the request needs no CORS preflight from the cross-origin desktop and phone shells and works against older instances (`surface.ts`: `vscode`, `desktop`, `mobile` for the phone app and the hosted mobile shell alike, else `web`), the store writes the value under `fields[key].surfaces[<kind>]` and leaves the base untouched, and a read resolves that kind's value first, the base value otherwise, or nothing (the client keeps what it holds). Writes without a surface (migrations, the one-time seed) set the base. The Settings UI is unchanged; the difference is only where the value lands.
 -- **Missing is not default.** `applySettingsToStores` writes only the fields the snapshot carries; an omitted field leaves the store as it is. Defaults live in the stores' initial state, not in the registry.
 +- **Per-surface profile fields** (`perSurface: true`) are a fixed, owner-decided set: the theme ids and mode, the chat-layout switches that depend on screen size, the typography sizes, and the sessions sidebar view mode (`sidebarViewMode`: every kind defaults to the timeline, VS Code always renders the grouped projects view, and a choice made on one kind must not flip another), the List view's session layout (`sidebarListSessionGrouping`: by project or by time) and its section and row toggles (`sidebarShowChatsSection`, `sidebarShowWorkSection`, `sidebarShowPinnedSection`, `sidebarDetailedZoneRows`), the In work block's page size (`sidebarWorkPageSize`, 1-50, 7 by default), and which of the user's own sidebar sections the surface hides (`sidebarHiddenSections`; the sections themselves, `sidebarSections`, are one arrangement for every surface). A change made on one surface kind is stored for that kind only: every settings request carries the client's kind as the `surface` query parameter, never a header, so the request needs no CORS preflight from the cross-origin desktop and phone shells and works against older instances (`surface.ts`: `vscode`, `desktop`, `mobile` for the phone app and the hosted mobile shell alike, else `web`), the store writes the value under `fields[key].surfaces[<kind>]` and leaves the base untouched, and a read resolves that kind's value first, the base value otherwise, or nothing (the client keeps what it holds). Writes without a surface (migrations, the one-time seed) set the base. The Settings UI is unchanged; the difference is only where the value lands.
-+- **Missing is not default.** `applySettingsToStores` writes only the fields the snapshot carries; an omitted field leaves the store as it is. Defaults live in the stores' initial state, not in the registry. `sidebarWorkPageSize`'s default and range live once in `lib/workPageSize.ts` (`DEFAULT_WORK_PAGE_SIZE`, `WORK_PAGE_SIZE_MIN`, `WORK_PAGE_SIZE_MAX`), which the store's initial state, the Settings row and the row model's fallback all read.
++- **Missing is not default.** `applySettingsToStores` writes only the fields the snapshot carries; an omitted field leaves the store as it is. Defaults live in the stores' initial state, not in the registry. `sidebarWorkPageSize`'s default and range live once in `lib/sidebarSections.ts` (`DEFAULT_WORK_PAGE_SIZE`, `WORK_PAGE_SIZE_MIN`, `WORK_PAGE_SIZE_MAX`), which the store's initial state, the Settings row and the row model's fallback all read.
  - Project request paths use `lib/pathNormalization.ts` at the parser boundary, matching project stores and the SDK adapter. Parsing and serializing a Windows drive root preserves `C:/`; comparison or ID formatting must not turn it into a drive-relative request path.
  - Project parsing preserves `labelSource` (`auto` or `manual`) only beside a non-empty label. Unknown sources are dropped without rejecting the project. Save echoes and subsequent reads must retain manual provenance so the store's legacy auto-label migration cannot change a user's rename.
  - **Writes carry intent.** Fields with `ui.autoSave` are watched by `lib/appearanceAutoSave.ts`; changes made while `isApplyingServerSettings()` is true (a sync copying server values in) are a new baseline, not a write. The model-preference fields are watched by `lib/modelPrefsAutoSave.ts`, which delegates to the shared settings debounce, and are therefore `autoSave: false` here. Fields whose store setters already write through `updateDesktopSettings` (the config store), write several keys at once (`draftStarters` with its markers), or are owned by a dedicated auto-save are `autoSave: false` too.
@@ -1078,65 +1072,36 @@ index a380f9189..cb647fceb 100644
  4. Add the Settings control and search entry per `.agents/skills/settings-ui-patterns`.
  5. The "new" badges follow from the anchor. The shared rows (`SettingsSection`, `SettingsControlGroup`, `SettingsStackedField`, `SettingsFieldRow`, `SettingsCheckboxRow`) render `SettingsNewBadge` for their own `settingsItem`; a control built without them puts `<SettingsNewBadge items={['<anchorId>']} />` next to its label, or the page badge points at a row that says nothing. A new control the page hides until something is opened carries its badge on that opener: the Chat and project tabs badge the anchors their tab maps hold, the notification switch badges the event rows, a tool's switch badges the options it reveals (`reveals`). Page badges count only available controls. Opening a visible page acknowledges its available anchors; hidden anchors remain pending. Row badges stay for the rest of the load. On mobile the title badge appears only on the navigation stage and counts visible pages. A fresh install seeds every build anchor and starts without badges.
  
-@@ -100,30 +100,6 @@ Page badges count every new anchor, so a row badge each control had to opt into
+@@ -127,3 +127,7 @@ The registry can hold hand-written and schema-derived parsers alike, and its sha
+ ### Why legacy values collapse onto their closest current value
  
- A client with no baseline seeds every anchor the build has, so a fresh install sees nothing new. The alternative, listing the anchors this release announces, cannot tell a fresh install from an upgrade that predates the feature, and it lights up a new install that has nothing to compare against. The cost is that controls shipped in the same release as the badge are never announced. The seed runs when the client first renders Settings, which keeps the search table out of the startup path; a client whose first render comes after an update therefore seeds past that update's anchors too.
- 
--### Why the new-badge state is resolved once per load
+ The removed Sorted chat mode showed only the answers with the work folded away, and Collapsed is its closest match, so `chatRenderMode: 'sorted'` wins over a stored mode until the user picks one (which retires the key). The old wide layout is today's Full. `queueModeEnabled` is the old follow-up switch, and `'immediate'` is steer. The legacy `server` speech-to-text provider is the OpenAI-compatible endpoint, and `browser`/`wasm` are the local one. The legacy window-controls `auto` never read OS chrome configuration and behaves as `right`.
++
 +### Why a bounded range travels in the generated snapshot
- 
--Deciding what is new walks the whole search table, and the answer changes only when the user acknowledges a page; reading it again on every row render would repeat that walk for nothing. The load-time `newAnchors` keeps the page just opened showing which of its controls are new, while the next load reads the moved baseline and shows none of them.
--
--### Why settings UI bindings use method syntax
--
--Method syntax keeps `SettingsFieldSpec<T>` assignable to `SettingsFieldSpec<unknown>`, which is what the generic loops iterate. Property-function syntax does not make that assignment.
--
--### Why the config store is reached through the window global
--
--`useConfigStore` imports the shared write path, so a direct import here would be a load-order cycle. The store registers itself on `window.__zustand_config_store__`, which is absent outside a browser.
--
--### Why built-in draft starters are re-added only when a marker says they were never offered
--
--Removing a built-in starter must stay a durable choice, so the list is patched with the built-ins only when the corresponding marker says they were never offered. The markers travel with the user's edit, which is why the write consults them from the parsed snapshot.
--
--### Why `getSettingsNavIcon` lives in `metadata.ts`
--
--Light consumers such as the command palette can render settings entries without statically importing the whole settings surface into the eager startup graph.
--
--### Why parsers are plain functions over `unknown` and not schemas
--
--The registry can hold hand-written and schema-derived parsers alike, and its shape can be evaluated for the generated JSON snapshot without a browser.
--
--### Why legacy values collapse onto their closest current value
--
--The removed Sorted chat mode showed only the answers with the work folded away, and Collapsed is its closest match, so `chatRenderMode: 'sorted'` wins over a stored mode until the user picks one (which retires the key). The old wide layout is today's Full. `queueModeEnabled` is the old follow-up switch, and `'immediate'` is steer. The legacy `server` speech-to-text provider is the OpenAI-compatible endpoint, and `browser`/`wasm` are the local one. The legacy window-controls `auto` never read OS chrome configuration and behaves as `right`.
++
 +`sidebarWorkPageSize` is clamped by the UI parser and again by the server's `sanitizeSettingsUpdate`. A server-side copy of the range, tested against itself, would let a change to the registry bound move only one of them. The field's `bounds` rides in the generated snapshot and the server clamps the number the UI parser actually uses; `registry.test.ts` already fails when the snapshot and `registry.ts` disagree, and the server test reads the snapshot's bounds instead of restating them.
 diff --git a/packages/ui/src/lib/settings/registry.ts b/packages/ui/src/lib/settings/registry.ts
-index 72b01a21b..ce1441344 100644
+index 72b01a21b..294cc7821 100644
 --- a/packages/ui/src/lib/settings/registry.ts
 +++ b/packages/ui/src/lib/settings/registry.ts
-@@ -17,6 +17,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+@@ -17,7 +17,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
  import { STT_PROMPT_MAX_LENGTH, readTranscriptionPrompt, setTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
  import { useUIStore, type DocumentAttachBehavior, type FileEditorKeymap, type LargeTextPasteBehavior } from '@/stores/useUIStore';
  import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
-+import { WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/workPageSize';
- import { hiddenSidebarSectionsSchema, SIDEBAR_SESSION_BATCH_MAX, SIDEBAR_SESSION_BATCH_MIN, sidebarPageIdsSchema, sidebarPinListsSchema, sidebarSectionsSchema } from '@/lib/sidebarSections';
+-import { hiddenSidebarSectionsSchema, SIDEBAR_SESSION_BATCH_MAX, SIDEBAR_SESSION_BATCH_MIN, sidebarPageIdsSchema, sidebarPinListsSchema, sidebarSectionsSchema } from '@/lib/sidebarSections';
++import { hiddenSidebarSectionsSchema, SIDEBAR_SESSION_BATCH_MAX, SIDEBAR_SESSION_BATCH_MIN, sidebarPageIdsSchema, sidebarPinListsSchema, sidebarSectionsSchema, WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/sidebarSections';
  import { z } from 'zod';
  import {
-@@ -97,6 +98,12 @@ export type SettingsFieldSpec<T> = {
+   fromSchema,
+@@ -97,6 +97,7 @@ export type SettingsFieldSpec<T> = {
    derived?: true;
    secret?: true;
    computed?: true;
-+  /**
-+   * The range a bounded integer field clamps to. It is carried into the
-+   * generated registry snapshot so the plain-JS server clamps the same numbers
-+   * the UI parser does instead of keeping a second copy of them.
-+   */
 +  bounds?: { min: number; max: number };
  };
  
  const field = <T>(spec: SettingsFieldSpec<T>): SettingsFieldSpec<T> => spec;
-@@ -338,6 +345,20 @@ export const SETTINGS_REGISTRY = {
+@@ -338,6 +339,17 @@ export const SETTINGS_REGISTRY = {
    sidebarProjectSortOrder: field({ scope: 'profile', parse: parseOneOf(['manual', 'a-z', 'z-a', 'date-added', 'recent']), ui: sessionDisplayField('projectSortOrder') }),
    sidebarShowChatsSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showChatsSection') }),
    sidebarShowWorkSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showWorkSection') }),
@@ -1145,9 +1110,6 @@ index 72b01a21b..ce1441344 100644
 +    perSurface: true,
 +    bounds: { min: WORK_PAGE_SIZE_MIN, max: WORK_PAGE_SIZE_MAX },
 +    parse: parseIntegerInRange(WORK_PAGE_SIZE_MIN, WORK_PAGE_SIZE_MAX),
-+    // Written through the setter, which records the instance the value came
-+    // from: the page size is per instance like the sections, and an instance
-+    // that stored none must not inherit the previous one's number.
 +    ui: {
 +      read: () => useSessionDisplayStore.getState().workPageSize,
 +      write: (value) => useSessionDisplayStore.getState().setWorkPageSize(value),
@@ -1157,16 +1119,15 @@ index 72b01a21b..ce1441344 100644
    sidebarShowPinnedSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showPinnedSection') }),
    sidebarDetailedZoneRows: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('detailedZoneRows') }),
    sidebarShowSubagentSessions: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showSubagentSessions') }),
-@@ -745,6 +766,8 @@ type SettingsRegistrySnapshotField = {
+@@ -745,6 +757,7 @@ type SettingsRegistrySnapshotField = {
    computed?: true;
    local?: true;
    owner?: 'desktop-shell';
-+  /** The range a bounded integer field clamps to, for the server's sanitizer. */
 +  bounds?: { min: number; max: number };
  };
  
  type SettingsRegistrySnapshot = {
-@@ -763,6 +786,7 @@ export const buildSettingsRegistrySnapshot = (): SettingsRegistrySnapshot => {
+@@ -763,6 +776,7 @@ export const buildSettingsRegistrySnapshot = (): SettingsRegistrySnapshot => {
      if (spec.derived) entry.derived = true;
      if (spec.secret) entry.secret = true;
      if (spec.computed) entry.computed = true;
@@ -1174,6 +1135,28 @@ index 72b01a21b..ce1441344 100644
      fields[key] = entry;
    }
    for (const key of LOCAL_DEVICE_KEYS) {
+diff --git a/packages/ui/src/lib/settings/search-sidebar-sessions.ts b/packages/ui/src/lib/settings/search-sidebar-sessions.ts
+index de66724cf..6954d99c6 100644
+--- a/packages/ui/src/lib/settings/search-sidebar-sessions.ts
++++ b/packages/ui/src/lib/settings/search-sidebar-sessions.ts
+@@ -1,3 +1,4 @@
++import { useUIStore } from '@/stores/useUIStore';
+ import type { SettingsSearchItem } from './search';
+ 
+ export const SIDEBAR_SESSION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
+@@ -15,4 +16,12 @@ export const SIDEBAR_SESSION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
+     descriptionKey: 'settings.openchamber.defaults.field.showSubagentsInfo',
+     keywords: ['subagent', 'sub-agent', 'sidebar', 'hide', 'show', 'children', 'tree'],
+   },
++  {
++    id: 'sessions.work-page-size',
++    page: 'sessions',
++    titleKey: 'settings.openchamber.sessionWork.field.sessionsShownInWork',
++    descriptionKey: 'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo',
++    keywords: ['in work', 'sidebar', 'works', 'sessions', 'shown', 'show more', 'count', 'page', 'page size', 'limit', 'rows'],
++    isAvailable: () => useUIStore.getState().sessionWorkEnabled,
++  },
+ ];
 diff --git a/packages/ui/src/lib/settings/search.test.ts b/packages/ui/src/lib/settings/search.test.ts
 index 42498cefb..d928d4ce9 100644
 --- a/packages/ui/src/lib/settings/search.test.ts
@@ -1192,77 +1175,50 @@ index 42498cefb..d928d4ce9 100644
    test('finds localized endpoint fields only while their controls are visible', () => {
      const initial = useConfigStore.getState();
      try {
-diff --git a/packages/ui/src/lib/settings/search.ts b/packages/ui/src/lib/settings/search.ts
-index 978bf0d54..4f5b20537 100644
---- a/packages/ui/src/lib/settings/search.ts
-+++ b/packages/ui/src/lib/settings/search.ts
-@@ -618,6 +618,15 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
-     titleKey: 'settings.openchamber.sessionWork.field.enabled',
-     keywords: ['in work', 'in progress', 'track', 'done', 'sidebar'],
-   },
-+  {
-+    id: 'sessions.work-page-size',
-+    page: 'sessions',
-+    titleKey: 'settings.openchamber.sessionWork.field.sessionsShownInWork',
-+    descriptionKey: 'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo',
-+    keywords: ['in work', 'sidebar', 'works', 'sessions', 'shown', 'show more', 'count', 'page', 'page size', 'limit', 'rows'],
-+    // The row is inside the In work toggle, so it disappears with that setting.
-+    isAvailable: () => useUIStore.getState().sessionWorkEnabled,
-+  },
-   ...SESSION_COST_SEARCH_ITEMS,
-   {
-     id: 'sessions.small-model',
-diff --git a/packages/ui/src/lib/workPageSize.ts b/packages/ui/src/lib/workPageSize.ts
-new file mode 100644
-index 000000000..e07ffabbf
---- /dev/null
-+++ b/packages/ui/src/lib/workPageSize.ts
-@@ -0,0 +1,21 @@
-+/**
-+ * The In work block's first page: the works it opens with, Show more revealing
-+ * the same number again. One source for the store's initial value, the
-+ * Settings row's range and reset, the row model's fallback, and the generated
-+ * settings registry snapshot the server clamps a write against.
-+ *
-+ * It lives here, apart from both the store and the row model, because the row
-+ * model is store-free and the settings row must not read the store's default.
-+ * It is apart from `sidebarSessionBatchSize` (`lib/sidebarSections.ts`) too:
-+ * In work lists the works the user is on now, so it keeps its own, shorter
-+ * page whatever a project shows.
-+ */
+diff --git a/packages/ui/src/lib/sidebarSections.ts b/packages/ui/src/lib/sidebarSections.ts
+index 0d05712f3..86319f4a3 100644
+--- a/packages/ui/src/lib/sidebarSections.ts
++++ b/packages/ui/src/lib/sidebarSections.ts
+@@ -57,6 +57,15 @@ export const clampSessionBatchSize = (size: number): number => (
+   Math.max(SIDEBAR_SESSION_BATCH_MIN, Math.min(SIDEBAR_SESSION_BATCH_MAX, Math.round(size)))
+ );
+ 
 +export const DEFAULT_WORK_PAGE_SIZE = 7;
 +export const WORK_PAGE_SIZE_MIN = 1;
 +export const WORK_PAGE_SIZE_MAX = 50;
-+/** The page the store keeps, whatever a writer hands it. */
 +export const clampWorkPageSize = (size: number): number => (
 +  Number.isFinite(size)
 +    ? Math.max(WORK_PAGE_SIZE_MIN, Math.min(WORK_PAGE_SIZE_MAX, Math.round(size)))
 +    : DEFAULT_WORK_PAGE_SIZE
 +);
++
+ export const EMPTY_SIDEBAR_SECTION_FILTER: SidebarSectionFilter = Object.freeze({
+   states: [], work: [], pins: [], kinds: [], links: [], projectIds: [], folders: [], activity: 'any', text: [],
+ });
 diff --git a/packages/ui/src/stores/DOCUMENTATION.md b/packages/ui/src/stores/DOCUMENTATION.md
-index 6416770c3..be6073cd4 100644
+index 862182878..6765fecca 100644
 --- a/packages/ui/src/stores/DOCUMENTATION.md
 +++ b/packages/ui/src/stores/DOCUMENTATION.md
-@@ -901,7 +901,7 @@ Settings reads retain overlapping local mutations until the read settles, includ
+@@ -905,7 +905,7 @@ Settings reads retain overlapping local mutations until the read settles, includ
  
  Project ordering defaults to manual. Session display persistence v3 migrates the previously shipped `recent` project order to `manual` while preserving every other explicit sort mode.
  
 -Session display persistence keeps a hydrated local cache for the independent all-projects/single-project mode, session grouping, project sort, and Recent preference; successful server settings snapshots are authoritative for the fields they carry, and a field the server omits leaves the local cache untouched (it is not seeded back to the server). The last confirmed or manually selected project and sticky-header preference stay local to the device. Draft target changes do not write the picker selection; materialized session navigation updates it from the resolved project directory, except the launch restore of the last session, which belongs to the launch and leaves the remembered picker alone.
-+Session display persistence keeps a hydrated local cache for the independent all-projects/single-project mode, session grouping, project sort, and Recent preference; successful server settings snapshots are authoritative for the fields they carry, and a field the server omits leaves the local cache untouched (it is not seeded back to the server). The In work page size (`workPageSize`) belongs to the instance it was stored on like the user's sections: `dropSectionsOfOtherInstance` resets it to `DEFAULT_WORK_PAGE_SIZE` when the instance changes, tracked by its own `workPageSizeOwner` so a page size changed without touching sections still leaves with its instance; an instance that never stored one opens on the default rather than the previous instance's number, and the new instance's own value arrives with its snapshot. The last confirmed or manually selected project and sticky-header preference stay local to the device. Draft target changes do not write the picker selection; materialized session navigation updates it from the resolved project directory, except the launch restore of the last session, which belongs to the launch and leaves the remembered picker alone.
++Session display persistence keeps a hydrated local cache for the independent all-projects/single-project mode, session grouping, project sort, and Recent preference; successful server settings snapshots are authoritative for the fields they carry, and a field the server omits leaves the local cache untouched (it is not seeded back to the server). The In work page size (`workPageSize`) belongs to the instance it was stored on like the user's sections: `dropSectionsOfOtherInstance` resets it to `DEFAULT_WORK_PAGE_SIZE` when the instance changes, tracked by its own `workPageSizeOwner` so a page size changed without touching sections still leaves with its instance; an instance that never stored one opens on the default rather than the previous instance's number, and the new instance's own value arrives with its snapshot. A page size changed while the runtime key is transient, with no instance connected yet, is left unowned, and `dropSectionsOfOtherInstance` stamps it to the instance that connects rather than dropping it. The last confirmed or manually selected project and sticky-header preference stay local to the device. Draft target changes do not write the picker selection; materialized session navigation updates it from the resolved project directory, except the launch restore of the last session, which belongs to the launch and leaves the remembered picker alone.
  
  Session folders are stored by the OpenChamber server and shared by all of its clients (`packages/web/server/lib/session-folders/DOCUMENTATION.md` owns the stored format and the change semantics). `useSessionFoldersStore` shows the server's last answer with this device's not-yet-stored changes laid over it. Every folder action is one change (`lib/sessionFolders/folderChanges.ts`) that the store applies at once, queues in runtime-scoped storage (`oc.sessions.folderChanges.v2:<runtime>`, written immediately so a reload still sends it) and sends to `PATCH /api/session-folders` 150 ms later, up to 500 changes per request; a change stays queued until the server stored it, a failed write retries with backoff up to 30 s and again when the event stream reconnects, and a change the server rejects as malformed is dropped and the server copy read again. The server's answer and every later read replace the shown folders only when their revision is not older than the last one shown. `sync/session-folders-sync.ts` reads them again when the control stream announces `session-folders-changed` with a newer revision, after each reconnect, and when the window comes back (visible, focused, online or woken). A failed read keeps what is shown and retries with the same backoff; every folder request times out after 15 s (2 minutes for a device's whole copy, which on a slow link would never fit in 15 s) and counts as failed, so a hung one cannot hold the sync. A move records which folder each chat was in (`from`), and both sides skip a chat that has since moved elsewhere, so a move re-sent after a timeout or a reload cannot undo a newer one. Before the first successful read nothing is sent: on its first contact with a server a device hands its own folders from older versions to the server once (an `import` change, with any tombstones an older version left unsent), marks the runtime in `oc.sessions.foldersShared.v2:<runtime>` and only then shows the server's folders. Creates, renames, moves and deletions queued before that are already in the copy the import sends (deletions as tombstones) and leave the queue with it, since a new folder the server joins by name would otherwise come back as a second one under its local id; until that succeeds the local copy stays on screen. An import the server rejects is not sent again until the next start. Changes still queued after an import lose their `from`, since the folders it names may have joined server folders. A missing file on a server that stores shared folders is an empty list; a failed or malformed read keeps what is shown. A server from before shared folders answers 404 to `PATCH`; the store then writes its whole copy with `POST` the way older clients did, with the folders it deleted as tombstones, and gets no live updates from that server. The runtime-specific v2 browser keys stay as this device's cache of the server copy, flushed on runtime switch, page hide, freeze and unload. Which folders are collapsed stays on the device (`oc.sessions.folderCollapse.v2:<runtime>`) and is never read from the server. VS Code has no OpenChamber server, so its folders stay in its own storage and nothing is sent. File-search cache and in-flight keys include runtime plus directory and are cleared on endpoint reset.
  
 diff --git a/packages/ui/src/stores/useSessionDisplayStore.sections.test.ts b/packages/ui/src/stores/useSessionDisplayStore.sections.test.ts
-index bc666b46f..a4d2ae3ee 100644
+index bc666b46f..6cbbfd965 100644
 --- a/packages/ui/src/stores/useSessionDisplayStore.sections.test.ts
 +++ b/packages/ui/src/stores/useSessionDisplayStore.sections.test.ts
 @@ -1,4 +1,5 @@
  import { describe, expect, test } from 'bun:test';
-+import { DEFAULT_WORK_PAGE_SIZE, WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/workPageSize';
++import { DEFAULT_WORK_PAGE_SIZE, WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/sidebarSections';
  import { dropSectionsOfOtherInstance, useSessionDisplayStore } from './useSessionDisplayStore';
  
  const custom = { kind: 'custom' as const, id: 's1', name: 'Mine', grouping: 'time' as const, filter: { states: ['running' as const], work: [], pins: [], kinds: [], links: [], projectIds: [], folders: [], activity: 'any' as const, text: [] }, claims: false, hideWhenEmpty: true };
-@@ -21,4 +22,49 @@ describe('sidebar sections belong to their instance', () => {
+@@ -21,4 +22,66 @@ describe('sidebar sections belong to their instance', () => {
      expect(state.hiddenSections).toEqual([]);
      expect(state.sectionsOwner).toBeNull();
    });
@@ -1273,7 +1229,6 @@ index bc666b46f..a4d2ae3ee 100644
 +    dropSectionsOfOtherInstance('host:a');
 +    expect(useSessionDisplayStore.getState().workPageSize).toBe(20);
 +
-+    // A transient key is a same-instance transport switch, not another instance.
 +    dropSectionsOfOtherInstance('mobile-disconnected');
 +    expect(useSessionDisplayStore.getState().workPageSize).toBe(20);
 +
@@ -1282,8 +1237,6 @@ index bc666b46f..a4d2ae3ee 100644
 +  });
 +
 +  test('a page size changed without touching sections still belongs to its instance', () => {
-+    // No sections were ever arranged here, so `sectionsOwner` stays null: the
-+    // page size needs its own owner or the switch would keep the old number.
 +    useSessionDisplayStore.setState({ sectionsOwner: null, workPageSize: 20, workPageSizeOwner: 'host:a' });
 +
 +    dropSectionsOfOtherInstance('host:a');
@@ -1311,39 +1264,51 @@ index bc666b46f..a4d2ae3ee 100644
 +    useSessionDisplayStore.getState().setWorkPageSize(Number.NaN);
 +    expect(useSessionDisplayStore.getState().workPageSize).toBe(DEFAULT_WORK_PAGE_SIZE);
 +  });
++
++  test('a page size chosen while no instance is connected belongs to the instance connected next', () => {
++    useSessionDisplayStore.setState({ workPageSizeOwner: 'host:a', workPageSize: DEFAULT_WORK_PAGE_SIZE });
++
++    useSessionDisplayStore.getState().setWorkPageSize(9);
++
++    let state = useSessionDisplayStore.getState();
++    expect(state.workPageSize).toBe(9);
++    expect(state.workPageSizeOwner).toBeNull();
++
++    dropSectionsOfOtherInstance('host:a');
++    state = useSessionDisplayStore.getState();
++    expect(state.workPageSize).toBe(9);
++    expect(state.workPageSizeOwner).toBe('host:a');
++
++    dropSectionsOfOtherInstance('host:b');
++    state = useSessionDisplayStore.getState();
++    expect(state.workPageSize).toBe(DEFAULT_WORK_PAGE_SIZE);
++    expect(state.workPageSizeOwner).toBeNull();
++  });
  });
 diff --git a/packages/ui/src/stores/useSessionDisplayStore.ts b/packages/ui/src/stores/useSessionDisplayStore.ts
-index 53983883c..04daef9f2 100644
+index 34104cbd8..bbb851ad7 100644
 --- a/packages/ui/src/stores/useSessionDisplayStore.ts
 +++ b/packages/ui/src/stores/useSessionDisplayStore.ts
-@@ -2,6 +2,7 @@ import { create } from 'zustand';
- import { persist } from 'zustand/middleware';
- import { getSettingsSurface } from '@/lib/settings/surface';
- import { getRuntimeKey, isTransientRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
-+import { clampWorkPageSize, DEFAULT_WORK_PAGE_SIZE } from '@/lib/workPageSize';
+@@ -5,7 +5,9 @@ import { getRuntimeKey, isTransientRuntimeKey, subscribeRuntimeEndpointWillChang
  import type { SettingsSurface } from '@/lib/settings/registry';
  import {
    clampSessionBatchSize,
-@@ -42,6 +43,18 @@ type SessionDisplayStore = {
++  clampWorkPageSize,
+   DEFAULT_SIDEBAR_SECTIONS,
++  DEFAULT_WORK_PAGE_SIZE,
+   hiddenSidebarSectionsSchema,
+   sidebarPageIdsSchema,
+   sidebarPinListsSchema,
+@@ -42,6 +44,8 @@ type SessionDisplayStore = {
    setAnimatedActivityIndicators: (enabled: boolean) => void;
    showChatsSection: boolean;
    showWorkSection: boolean;
-+  /**
-+   * Works the In work block opens with, Show more revealing the same number
-+   * again. Per surface, so a phone can keep a shorter page than a computer.
-+   * Apart from `sessionBatchSize`: In work keeps its own page.
-+   */
 +  workPageSize: number;
-+  /**
-+   * The instance `workPageSize` came from, tracked apart from `sectionsOwner`:
-+   * a user can change only the page size on one instance, without touching
-+   * sections, and the next instance must not inherit that number.
-+   */
 +  workPageSizeOwner: string | null;
    showPinnedSection: boolean;
    detailedZoneRows: boolean;
    showSubagentSessions: boolean;
-@@ -67,6 +80,7 @@ type SessionDisplayStore = {
+@@ -62,6 +66,7 @@ type SessionDisplayStore = {
    projectSortOrder: ProjectSortOrder;
    setShowChatsSection: (show: boolean) => void;
    setShowWorkSection: (show: boolean) => void;
@@ -1351,7 +1316,7 @@ index 53983883c..04daef9f2 100644
    setShowPinnedSection: (show: boolean) => void;
    setDetailedZoneRows: (detailed: boolean) => void;
    setShowSubagentSessions: (show: boolean) => void;
-@@ -145,6 +159,8 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
+@@ -140,6 +145,8 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
        setSessionBatchSize: (size) => set({ sessionBatchSize: clampSessionBatchSize(size) }),
        showChatsSection: true,
        showWorkSection: true,
@@ -1360,22 +1325,18 @@ index 53983883c..04daef9f2 100644
        showPinnedSection: true,
        detailedZoneRows: getSettingsSurface() === 'mobile',
        showSubagentSessions: true,
-@@ -165,6 +181,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
+@@ -160,6 +167,10 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
        projectSortOrder: 'manual',
        setShowChatsSection: (show) => set({ showChatsSection: show }),
        setShowWorkSection: (show) => set({ showWorkSection: show }),
-+      setWorkPageSize: (size) => set({ workPageSize: clampWorkPageSize(size), workPageSizeOwner: getRuntimeKey() }),
++      setWorkPageSize: (size) => {
++        const runtimeKey = getRuntimeKey();
++        set({ workPageSize: clampWorkPageSize(size), workPageSizeOwner: isTransientRuntimeKey(runtimeKey) ? null : runtimeKey });
++      },
        setShowPinnedSection: (show) => set({ showPinnedSection: show }),
        setDetailedZoneRows: (detailed) => set({ detailedZoneRows: detailed }),
        setShowSubagentSessions: (show) => set({ showSubagentSessions: show }),
-@@ -178,11 +195,19 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
-       name: 'session-display-mode',
-       version: 12,
-       migrate: migrateSessionDisplayState,
-+      // Sections cached by another build (an older one before a filter field
-+      // existed) are read through the same rules as the stored setting, and
-+      // the page size goes through the store's own clamp.
-       merge: (persisted, current) => {
+@@ -177,7 +188,12 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
          // SAFETY: `migrate` has already brought the stored state to this version's shape.
          const state = (persisted ?? {}) as Partial<SessionDisplayStore>;
          const sections = sidebarSectionsSchema.safeParse(state.sections ?? current.sections);
@@ -1389,21 +1350,8 @@ index 53983883c..04daef9f2 100644
        },
      },
    ),
-@@ -197,10 +222,34 @@ export const useSidebarRowDisplay = (): Pick<SessionDisplayStore, 'showChatsSect
-   showSubagentSessions: useSessionDisplayStore((state) => state.showSubagentSessions),
- });
+@@ -194,8 +210,25 @@ export const useSidebarRowDisplay = (): Pick<SessionDisplayStore, 'showChatsSect
  
-+// The user's sections, pin lists and hidden sections are another instance's
-+// once the client switches: back to the built-in sections until the new
-+// instance's settings arrive (an instance without any keeps them). The In work
-+// page size travels with them: it is that instance's stored preference, and an
-+// instance that never stored one must open on the default, not on the number
-+// the previous instance happened to have.
-+/**
-+ * Drops the user's sections, and the In work page size, when they came from
-+ * another instance than `runtimeKey`. The page size carries its own owner: a
-+ * client that only changed the page size has no sections to give it away.
-+ */
  export const dropSectionsOfOtherInstance = (runtimeKey: string): void => {
    const state = useSessionDisplayStore.getState();
 -  if (state.sectionsOwner === null || state.sectionsOwner === runtimeKey || isTransientRuntimeKey(runtimeKey)) return;
@@ -1411,18 +1359,22 @@ index 53983883c..04daef9f2 100644
 +  if (isTransientRuntimeKey(runtimeKey)) return;
 +  const foreignSections = state.sectionsOwner !== null && state.sectionsOwner !== runtimeKey;
 +  const foreignPageSize = state.workPageSizeOwner !== null && state.workPageSizeOwner !== runtimeKey;
-+  if (!foreignSections && !foreignPageSize) return;
-+  useSessionDisplayStore.setState({
-+    ...(foreignSections ? {
++  const unownedPageSize = state.workPageSizeOwner === null && state.workPageSize !== DEFAULT_WORK_PAGE_SIZE;
++  if (!foreignSections && !foreignPageSize && !unownedPageSize) return;
++  const next: Partial<SessionDisplayStore> = {};
++  if (foreignSections) {
++    Object.assign(next, {
 +      sections: [...DEFAULT_SIDEBAR_SECTIONS],
 +      pinLists: [],
 +      hiddenSections: [],
 +      pageOrder: [],
 +      hiddenPages: [],
 +      sectionsOwner: null,
-+    } : {}),
-+    ...(foreignPageSize ? { workPageSize: DEFAULT_WORK_PAGE_SIZE, workPageSizeOwner: null } : {}),
-+  });
++    });
++  }
++  if (foreignPageSize) Object.assign(next, { workPageSize: DEFAULT_WORK_PAGE_SIZE, workPageSizeOwner: null });
++  else if (unownedPageSize) Object.assign(next, { workPageSizeOwner: runtimeKey });
++  useSessionDisplayStore.setState(next);
  };
  subscribeRuntimeEndpointWillChange(({ runtimeKey }) => dropSectionsOfOtherInstance(runtimeKey));
  queueMicrotask(() => dropSectionsOfOtherInstance(getRuntimeKey()));
@@ -1445,85 +1397,24 @@ index 72ffafa2e..17a728c5c 100644
      "sidebarShowPinnedSection": {
        "scope": "profile",
        "perSurface": true
-diff --git a/packages/web/server/lib/opencode/DOCUMENTATION.md b/packages/web/server/lib/opencode/DOCUMENTATION.md
-index 8f2ef2690..e8bdc4700 100644
---- a/packages/web/server/lib/opencode/DOCUMENTATION.md
-+++ b/packages/web/server/lib/opencode/DOCUMENTATION.md
-@@ -871,6 +871,69 @@ null means a completed probe with no snapshot and suppresses another probe.
-   - `ensureOpenCodeApiPrefix()`
-   - `scheduleOpenCodeApiDetection()`
- 
-+## Public exports (settings-runtime.js)
-+- `createSettingsRuntime(dependencies)`: creates settings lifecycle runtime for read/migrate/persist concerns.
-+- Returned API:
-+  - `readSettingsFromDisk()`
-+  - `readSettingsFromDiskMigrated()`
-+  - `writeSettingsToDisk(settings)`
-+  - `persistSettings(changes)`
-+  - `registerSessionProject(resolveProject)`: resolves one project against the
-+    latest registry inside the settings write queue and appends only if absent.
-+    It preserves unrelated keys and navigation pointers, writes only the instance
-+    document, rejects malformed input settings and reports success after the
-+    atomic write. Trust checking belongs to the session destination route.
-+- Persistent per-session permission modes are stored under `permissionAutoAccept`, and the mode for new sessions under `permissionDefaultMode`; execution ownership lives in `lib/permission-auto-accept/`.
-+- Queued follow-up messages live in `<data-dir>/message-queue.json`, not in settings; execution ownership lives in `lib/message-queue/`.
+diff --git a/packages/web/server/lib/settings/DOCUMENTATION.md b/packages/web/server/lib/settings/DOCUMENTATION.md
+index 501df0102..a024e41c3 100644
+--- a/packages/web/server/lib/settings/DOCUMENTATION.md
++++ b/packages/web/server/lib/settings/DOCUMENTATION.md
+@@ -183,7 +183,7 @@ Validation probes every project's filesystem path. Theme and window-state saves
+     atomic write. Trust checking belongs to the session destination route.
+ - Persistent per-session permission modes are stored under `permissionAutoAccept`, and the mode for new sessions under `permissionDefaultMode`; execution ownership lives in `lib/permission-auto-accept/`.
+ - Queued follow-up messages live in `<data-dir>/message-queue.json`, not in settings; execution ownership lives in `lib/message-queue/`.
+-- Shared sidebar preferences are stored as validated top-level fields: `sidebarProjectDisplayMode`, `sidebarSessionGroupingMode`, `sidebarListSessionGrouping`, `sidebarProjectSortOrder`, `sidebarShowChatsSection`, `sidebarShowWorkSection`, `sidebarShowPinnedSection`, `sidebarDetailedZoneRows`, and `sidebarWorktreeNameByBranch`. Device-local picker selection and sticky-header state do not enter either settings file.
 +- Shared sidebar preferences are stored as validated top-level fields: `sidebarProjectDisplayMode`, `sidebarSessionGroupingMode`, `sidebarListSessionGrouping`, `sidebarProjectSortOrder`, `sidebarShowChatsSection`, `sidebarShowWorkSection`, `sidebarShowPinnedSection`, `sidebarDetailedZoneRows`, `sidebarWorkPageSize`, and `sidebarWorktreeNameByBranch`. `sidebarWorkPageSize` is clamped to the `bounds` the generated registry snapshot records for it, never to a second copy of the range kept here. Device-local picker selection and sticky-header state do not enter either settings file.
-+- Two files (`settings-files.js`): `settings.json` holds instance facts and any legacy or unknown keys; `preferences.json` beside it holds every key the generated registry snapshot (`settings-registry.json`) marks `profile`, as `{ version: 1, fields: { key: { value, updatedAt, surfaces? } } }`. A version-2 file in the same shape, which an earlier local build wrote, is read too and saved back as version 1; its old chat width names map to today's levels in `sanitizeSettingsUpdate`. Keys the snapshot marks `perSurface` are stored per surface kind: `GET`/`PUT /api/config/settings` read the client's kind from the `surface` query parameter (`settingsSurfaceOf`; the legacy `x-openchamber-surface` header is still honoured, but a header forces a CORS preflight that cross-origin shells and older instances refuse, so clients must not send one) (`web`, `desktop`, `vscode`, `mobile`; anything else means base), `persistSettings(changes, { surface })` writes a changed per-surface key under `surfaces[surface]` and never touches its base, and `readSettingsFromDisk({ surface })` resolves that kind's value first, the base otherwise. A write only clears a per-surface key its own view held: a key set from one kind alone has no base, so another kind's write or a base write never sees it and must keep it (`buildPreferencesFields`); dropping it there once wiped a fresh setting on every unrelated save. Callers without a surface (migrations, the seed, server-side feature writers) read and write the base. `readSettingsFromDisk()` returns the merged document and seeds `preferences.json` once from an existing `settings.json` (which it leaves intact). An existing `preferences.json` that fails to parse is a failure, not an empty profile: it is never seeded or overwritten, the merged read serves the instance part, and `persistSettings` drops profile keys with a warning until the file is fixed or removed. `writeSettingsToDisk(document)` splits by scope and writes `settings.json` as the instance part plus a copy of the profile's base values (`legacySettingsDocumentOf`): a build from before the split reads only that file, so a rollback keeps the user's preferences, while current builds ignore the copy because `preferences.json` wins in the merge; device keys are dropped from writes. Modules that read one profile key off the disk on a hot path use `readMergedSettingsSync`.
-+
-+## Public exports (settings-files.js)
-+- `parsePreferencesDocument(raw)`, `serializePreferencesDocument(fields)`, `flattenPreferences(fields)`, `buildPreferencesFields(previousFields, document, now)`, `instancePartOf(document)`, `seedPreferencesFrom(document, now)`, `readMergedSettingsSync({ fs, path, settingsFilePath })`, `getSettingsScope(key)`, `isProfileSettingsKey(key)`, `isDeviceSettingsKey(key)`, `preferencesFilePathFor(settingsFilePath, path)`.
-+- The VS Code extension host writes the same two files with the same shape (`packages/vscode/src/settings-files.ts`); format changes go to both.
-+
-+## Public exports (settings-helpers.js)
-+- `createSettingsHelpers(dependencies)`: creates settings helper runtime for settings request/response shaping.
-+- Returned API:
-+  - `normalizePwaAppName(value, fallback?)`
-+  - `sanitizeSettingsUpdate(payload)`
-+  - `mergePersistedSettings(current, changes)`
-+  - `formatSettingsResponse(settings)`
-+
-+## Public exports (settings-normalization-runtime.js)
-+- `createSettingsNormalizationRuntime(dependencies)`: creates normalization/sanitization runtime for shared settings and tunnel helper logic.
-+- Returned API:
-+  - `normalizeDirectoryPath(value)`
-+  - `normalizePathForPersistence(value)`
-+  - `normalizeSettingsPaths(input)`
-+  - `normalizeTunnelBootstrapTtlMs(value)`
-+  - `normalizeTunnelSessionTtlMs(value)`
-+  - `normalizeManagedRemoteTunnelHostname(value)`
-+  - `normalizeManagedRemoteTunnelPresets(value)`
-+  - `normalizeManagedRemoteTunnelPresetTokens(value)`
-+  - `isUnsafeSkillRelativePath(value)`
-+  - `sanitizeTypographySizesPartial(input)`
-+  - `normalizeStringArray(input)`
-+  - `sanitizeModelRefs(input, limit)`
-+  - `sanitizeSkillCatalogs(input)`
-+  - `sanitizeProjects(input)`
-+
-+Persistence path normalization (`normalizePathForPersistence` / `normalizeSettingsPaths` / `sanitizeProjects`, reached via the `readSettingsFromDiskMigrated` migration and `persistSettings`) resolves symlinks with `realpathSync` and, on case-insensitive filesystems (`win32`, `darwin`), also recovers the on-disk casing of each path component via `readdirSync` (exact-name match preferred so case-sensitive volumes are never rewritten). `realpathSync` alone does not report on-disk casing on these volumes, so without the readdir step a project stored with the wrong case would never match the real-case `directory` opencode reports for its sessions (issue #1913). A corrected path is flagged `changed` and written back to `settings.json`. A path `realpathSync` cannot resolve (missing, no permission) is kept exactly as stored, so case recovery can never swap in a different existing sibling. On macOS only `/` separates components; a backslash is a legal name character. Every settings read runs `sanitizeProjects` three times, so one pass over the project list reads each directory at most once: projects share their ancestors, and reading `/`, `/Users` and the rest again per project made a 71-project settings read about 1,280 synchronous readdirs (#6084). The listings live only for that one synchronous pass, so a later read always sees the disk as it is; a longer-lived cache would need invalidation on a case rename and was not needed once a pass reads each folder once.
-+
-+## Public exports (theme-runtime.js)
-+- `createThemeRuntime(dependencies)`: creates custom theme runtime for on-disk theme discovery and JSON normalization/validation.
-+- Returned API:
-+  - `normalizeThemeJson(raw)`
-+  - `readCustomThemesFromDisk()`
-+
-+## Public exports (project-directory-runtime.js)
-+- `createProjectDirectoryRuntime(dependencies)`: creates runtime for request/project directory candidate normalization and validation. `dependencies.refuseDirectory(candidate)` answers the reason a resolved directory may not be used on this host, or null; `validateDirectoryPath` asks it before it looks at the disk, so a refused directory is never touched and never falls back to another one. The isolated-spaces host refuses `/spaces/...` through it while its switch is on.
-+- Returned API:
-+  - `resolveDirectoryCandidate(value)`
-+  - `validateDirectoryPath(candidate)`
-+  - `resolveProjectDirectory(req)`
-+  - `resolveOptionalProjectDirectory(req)`
-+
- ## Entity routes (v2 shapes)
+ - Two files (`settings-files.js`): `settings.json` holds instance facts and any legacy or unknown keys; `preferences.json` beside it holds every key the generated registry snapshot (`settings-registry.json`) marks `profile`, as `{ version: 1, fields: { key: { value, updatedAt, surfaces? } } }`. Keys the snapshot marks `perSurface` are stored per surface kind: `GET`/`PUT /api/config/settings` read the client's kind from the `surface` query parameter (`settingsSurfaceOf`; the legacy `x-openchamber-surface` header is still honoured, but a header forces a CORS preflight that cross-origin shells and older instances refuse, so clients must not send one) (`web`, `desktop`, `vscode`, `mobile`; anything else means base), `persistSettings(changes, { surface })` writes a changed per-surface key under `surfaces[surface]` and never touches its base, and `readSettingsFromDisk({ surface })` resolves that kind's value first, the base otherwise. A write only clears a per-surface key its own view held: a key set from one kind alone has no base, so another kind's write or a base write never sees it and must keep it (`buildPreferencesFields`); dropping it there once wiped a fresh setting on every unrelated save. Callers without a surface (migrations, the seed, server-side feature writers) read and write the base. `readSettingsFromDisk()` returns the merged document and seeds `preferences.json` once from an existing `settings.json` (which it leaves intact). An existing `preferences.json` that fails to parse is a failure, not an empty profile: it is never seeded or overwritten, the merged read serves the instance part, and `persistSettings` drops profile keys with a warning until the file is fixed or removed. `writeSettingsToDisk(document)` splits by scope and writes `settings.json` as the instance part plus a copy of the profile's base values (`legacySettingsDocumentOf`): a build from before the split reads only that file, so a rollback keeps the user's preferences, while current builds ignore the copy because `preferences.json` wins in the merge; device keys are dropped from writes. Modules that read one profile key off the disk on a hot path use `readMergedSettingsSync`.
  
- Everything OpenChamber persists into OpenCode config now speaks OpenCode 2.
+ ## Public exports (settings-files.js)
 diff --git a/packages/web/server/lib/settings/settings-helpers.test.js b/packages/web/server/lib/settings/settings-helpers.test.js
-index 6702b65f3..2ddfb845b 100644
+index 0ff88a5a4..2c2946ce7 100644
 --- a/packages/web/server/lib/settings/settings-helpers.test.js
 +++ b/packages/web/server/lib/settings/settings-helpers.test.js
-@@ -1026,7 +1026,7 @@ describe('settings registry gate', () => {
+@@ -1027,7 +1027,7 @@ describe('settings registry gate', () => {
      lastDirectory: '/home/testuser/project', homeDirectory: '/home/testuser', opencodeBinary: '/usr/local/bin/opencode', useGlobalOpenCodeService: true,
      projects: [{ id: 'p', path: '/home/testuser/project' }], activeProjectId: 'p',
      securityScopedBookmarks: ['bookmark'], pinnedDirectories: ['/home/testuser/project'],
@@ -1532,14 +1423,12 @@ index 6702b65f3..2ddfb845b 100644
      desktopUiPassword: 'secret', githubClientId: 'client', githubScopes: 'repo', gitlabClientId: 'gitlab-client', skillCatalogs: [{ id: 'c', label: 'C', source: 'https://x' }],
      defaultGitIdentityId: 'global', permissionAutoAccept: { sessions: { s: true }, revision: 1 }, permissionDefaultMode: 'safety', messageSearchEnabled: true, messageSearchReasoningEnabled: true,
      agentControlToolEnabled: true, agentScheduleToolEnabled: true, agentWebToolEnabled: true, browserProvider: 'builtin', agentMemoryToolEnabled: true, agentMemoryDreamingEnabled: true, agentMemoryDreamingModel: 'openai/gpt-mini', agentMemoryDreamingVariant: 'low', agentKnowledgeToolEnabled: true, agentNotifyToolEnabled: true, agentRenderToolEnabled: true, agentImageToolEnabled: true, agentSecretToolEnabled: true, agentUsageToolEnabled: true, agentTerminalToolEnabled: true, agentActionsToolEnabled: true, agentImageModel: 'openrouter/openai/gpt-image-2', agentWorkflowToolEnabled: true, agentWorkflowAutoApprove: true, agentWorkflowAutoApproveLeads: true, isolatedSpacesEnabled: true, isolatedSpacesIdleStop: { enabled: true, hours: 4 }, isolatedSpacesSshHost: 'me@box.local:2222', openCodeUpdateToastDismissedVersion: '1.0.0',
-@@ -1103,6 +1103,18 @@ describe('settings registry gate', () => {
+@@ -1104,6 +1104,16 @@ describe('settings registry gate', () => {
      expect(rejected).toEqual([]);
    });
  
 +  it('clamps the In work page size to the bounds the generated registry records', () => {
 +    const helpers = createTestHelpers();
-+    // The snapshot is generated from the UI registry, so these are the UI
-+    // parser's own bounds: the server keeps no second copy to drift from them.
 +    const bounds = registry.fields.sidebarWorkPageSize.bounds;
 +    expect(Number.isInteger(bounds?.min) && Number.isInteger(bounds?.max)).toBe(true);
 +    expect(helpers.sanitizeSettingsUpdate({ sidebarWorkPageSize: 7.5 }).sidebarWorkPageSize).toBe(8);
@@ -1552,48 +1441,18 @@ index 6702b65f3..2ddfb845b 100644
      const helpers = createTestHelpers();
      expect(helpers.sanitizeSettingsUpdate({
 diff --git a/packages/web/server/lib/settings/settings-helpers.ts b/packages/web/server/lib/settings/settings-helpers.ts
-index 48e7d18a3..a65d68b85 100644
+index 99e3d94e8..cb22b3f0e 100644
 --- a/packages/web/server/lib/settings/settings-helpers.ts
 +++ b/packages/web/server/lib/settings/settings-helpers.ts
-@@ -50,6 +50,7 @@ interface RegistryField {
-   local?: boolean;
-   owner?: string;
-   secret?: boolean;
-+  bounds?: { min: number; max: number };
- }
- const settingsRegistry: { fields: Record<string, RegistryField> } = createRequire(import.meta.url)('./settings-registry.json');
- 
-@@ -79,6 +80,8 @@ const SECRET_SETTINGS_KEYS = Object.freeze(
-     .map(([key]) => key),
- );
- 
-+const WORK_PAGE_SIZE_BOUNDS = settingsRegistry.fields.sidebarWorkPageSize?.bounds;
-+
- import {
-   DEFAULT_INPUT_HISTORY_LIMIT,
-   DEFAULT_INPUT_HISTORY_SCOPE,
-@@ -184,6 +187,7 @@ type NumberSettingsKey =
+@@ -182,7 +182,7 @@ type ClearableStringSettingsKey =
+ type NumberSettingsKey =
    | 'inputHistoryLimit' | 'sidebarSessionBatchSize' | 'liveBrowserTabLimit' | 'sessionGoalMaxAutoTurns'
    | 'sessionGoalDefaultBudget' | 'sessionCostWarnThreshold' | 'sessionCostCriticalThreshold' | 'summaryThreshold' | 'summaryLength' | 'maxLastMessageLength' | 'autoDeleteAfterDays'
-   | 'tunnelSessionTtlMs' | 'tunnelHttpsPort' | 'fontSize' | 'chatFontSize' | 'terminalFontSize' | 'editorFontSize'
-+  | 'sidebarWorkPageSize'
+-  | 'tunnelSessionTtlMs' | 'tunnelHttpsPort' | 'fontSize' | 'chatFontSize' | 'terminalFontSize' | 'editorFontSize'
++  | 'tunnelSessionTtlMs' | 'tunnelHttpsPort' | 'fontSize' | 'chatFontSize' | 'terminalFontSize' | 'editorFontSize' | 'sidebarWorkPageSize'
    | 'padding' | 'cornerRadius' | 'inputBarOffset';
  
  type StringArraySettingsKey =
-@@ -594,6 +598,13 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
-     if (isBoolean(candidate.sidebarShowWorkSection)) {
-       result.sidebarShowWorkSection = candidate.sidebarShowWorkSection;
-     }
-+    const workPageSize = candidate.sidebarWorkPageSize;
-+    if (WORK_PAGE_SIZE_BOUNDS && isNumber(workPageSize) && Number.isFinite(workPageSize)) {
-+      result.sidebarWorkPageSize = Math.min(
-+        WORK_PAGE_SIZE_BOUNDS.max,
-+        Math.max(WORK_PAGE_SIZE_BOUNDS.min, Math.round(workPageSize)),
-+      );
-+    }
-     if (isBoolean(candidate.sidebarShowPinnedSection)) result.sidebarShowPinnedSection = candidate.sidebarShowPinnedSection;
-     if (isBoolean(candidate.sidebarDetailedZoneRows)) result.sidebarDetailedZoneRows = candidate.sidebarDetailedZoneRows;
-     if (isBoolean(candidate.sidebarShowSubagentSessions)) result.sidebarShowSubagentSessions = candidate.sidebarShowSubagentSessions;
 diff --git a/packages/web/server/lib/settings/settings-registry.json b/packages/web/server/lib/settings/settings-registry.json
 index 72ffafa2e..17a728c5c 100644
 --- a/packages/web/server/lib/settings/settings-registry.json
@@ -1613,3 +1472,31 @@ index 72ffafa2e..17a728c5c 100644
      "sidebarShowPinnedSection": {
        "scope": "profile",
        "perSurface": true
+diff --git a/packages/web/server/lib/settings/settings-sidebar.ts b/packages/web/server/lib/settings/settings-sidebar.ts
+index b1f37fb54..95774781d 100644
+--- a/packages/web/server/lib/settings/settings-sidebar.ts
++++ b/packages/web/server/lib/settings/settings-sidebar.ts
+@@ -1,8 +1,12 @@
++import { createRequire } from 'node:module';
+ import { z } from 'zod';
+ import type { JsonValue } from '../shared/json-values.js';
+ import { isBoolean } from '../shared/object-guards.js';
+ import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
+ 
++const settingsRegistry: { fields: Record<string, { bounds?: { min: number; max: number } }> } = createRequire(import.meta.url)('./settings-registry.json');
++const workPageSizeBounds = settingsRegistry.fields.sidebarWorkPageSize?.bounds;
++
+ const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'projects'];
+ const SIDEBAR_SECTIONS_STORED_MAX = 24 + SIDEBAR_BUILTIN_SECTION_IDS.length;
+ const sidebarSectionIdSchema = z.string().trim().min(1).max(64);
+@@ -91,6 +95,10 @@ const sanitizeSidebarPinLists = (entries: readonly unknown[]) => {
+ 
+ export const sanitizeSidebarSettings = (candidate: SettingsDocument, result: SanitizedSettings) => {
+   if (isBoolean(candidate.sidebarHideEmptyWorktrees)) result.sidebarHideEmptyWorktrees = candidate.sidebarHideEmptyWorktrees;
++  const workPageSize = z.number().finite().safeParse(candidate.sidebarWorkPageSize);
++  if (workPageSizeBounds && workPageSize.success) {
++    result.sidebarWorkPageSize = Math.min(workPageSizeBounds.max, Math.max(workPageSizeBounds.min, Math.round(workPageSize.data)));
++  }
+   if (Array.isArray(candidate.sidebarSections)) {
+     result.sidebarSections = sanitizeSidebarSections(candidate.sidebarSections);
+   }
