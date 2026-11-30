@@ -51,22 +51,22 @@ index 360b650cf..abce253aa 100644
 +    }
  }
 diff --git a/packages/ui/src/apps/DOCUMENTATION.md b/packages/ui/src/apps/DOCUMENTATION.md
-index 79ceb41b7..2e09ce701 100644
+index 79ceb41b7..b4e966b71 100644
 --- a/packages/ui/src/apps/DOCUMENTATION.md
 +++ b/packages/ui/src/apps/DOCUMENTATION.md
 @@ -44,6 +44,7 @@
  - The tablet composer stays expanded except in the one-panel class, which keeps the phone's pill; a hardware keyboard expands it everywhere.
  - The keyboard hold in `readTabletLayout` needs a focused text field. A keyboard class left on the root without one (a foldable switching screens can take the keyboard without the hide event) holds no layout, and a WebView resize with no field focused runs the hide (`mobileNativeChrome.ts`).
  - Side safe-area insets (a landscape notch, the status bar column on the right of iPhone Duo) are cleared by `.oc-side-safe-area` on the shell and on every surface that covers the screen from outside it, and by the side paddings of sheets, dialogs and toasts. The Capacitor WebView does not match `display-mode: standalone`, so the PWA's `.main-content-safe-area` padding never applies there.
-+- A full-screen image viewer hides the phone's system bars together with its own controls and restores them when the controls return or the viewer closes (`setNativeSystemBarsHidden`). A browser-hosted surface leaves the bars to the OS, so the call does nothing there.
++- A full-screen image viewer hides the phone's system bars together with its own controls and restores them when the controls return or the viewer closes (`setNativeSystemBarsHidden`). A browser-hosted surface leaves the bars to the OS, so the call does nothing there. `useNativeMobileChrome` shows the status bar again on a theme change and on resume, so the call also sets `oc-system-bars-hidden` on the root, and the chrome hook hides the bar again while that class is there. On Android a swipe from an edge shows the bars for a moment (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`), the way a gallery app does. The hidden state belongs to the Activity window and outlives a page reload, so `useNativeMobileChrome` shows the bars again at start unless the class is set.
  - iOS reports no inset for a screen's rounded corners. Where a screen gives neither a top nor a left inset (the inner screen of iPhone Duo), `mobile.css` sets `--oc-corner-clearance` (12 px) and `--oc-safe-area-top` takes it, so the top row clears the top-left curve; the iPad-style sidebar footer steps in from the bottom-left one. Elsewhere the clearance is 0.
  - The connection heartbeat in the live connection's card on Instances (`MobileConnectionHeartbeat`) asks `/health` through `runtimeFetch` every 4 s, only while it is mounted and the app is in the foreground. On Capacitor the foreground comes from the native app state, since the WebView's page visibility is unreliable there. Going to the background or unmounting clears the pending ping, aborts the one in flight and stops its clock subscription. A ping with no answer within 5 s shows as "No answer", never as the last latency. Its trace steps on the shared clock's beat, four frames a second, like a spinner.
  - Keep screen awake (`mobileKeepScreenAwake`, device-local) keeps the display on in the native app always, or while the open session or a subagent below it is active in the global status store (`useKeepScreenAwake`). "While working" also needs `isConnected`, because the store keeps a lost server's last busy state; a dead server therefore releases the screen, and a reconnect holds it again only while the turn still runs. A permission request keeps the turn running, so it keeps the screen on. Android holds a screen wake lock, which the system drops when the app leaves the screen, so the hook asks again on each return. iOS turns off the idle timer through the app-local `KeepAwake` plugin, and every mount writes the current choice so a reloaded page clears what the last one set. The setting renders, and the hook acts, only where `canKeepScreenAwake` holds: the iOS app, or the Android app on a WebView that exposes `navigator.wakeLock`. The hosted mobile page never keeps the screen on.
 diff --git a/packages/ui/src/apps/mobileNativeChrome.ts b/packages/ui/src/apps/mobileNativeChrome.ts
-index df25a99f5..e6b230bc5 100644
+index a23684bb6..16362a1c2 100644
 --- a/packages/ui/src/apps/mobileNativeChrome.ts
 +++ b/packages/ui/src/apps/mobileNativeChrome.ts
-@@ -19,10 +19,27 @@ export const isCapacitorMobileApp = (): boolean => {
+@@ -19,10 +19,20 @@ export const isCapacitorMobileApp = (): boolean => {
  
  interface WindowLayoutPlugin {
    get(): Promise<{ edgeToEdge: boolean }>;
@@ -75,15 +75,8 @@ index df25a99f5..e6b230bc5 100644
  
  const WindowLayout = registerPlugin<WindowLayoutPlugin>('WindowLayout');
  
-+/**
-+ * Hides the phone's status and navigation bars while a full-screen surface, the
-+ * image viewer, shows a picture without its own controls. Outside the native
-+ * app there are no system bars to hide, so the call does nothing.
-+ */
 +export const setNativeSystemBarsHidden = (hidden: boolean): void => {
 +  if (!isCapacitorMobileApp()) return;
-+  // The chrome hook re-asserts the bars on a theme change and on resume; the
-+  // marker keeps a hidden bar hidden until the surface that hid it is gone.
 +  document.documentElement.classList.toggle('oc-system-bars-hidden', hidden);
 +  void import('@capacitor/status-bar').then(({ StatusBar }) => {
 +    void (hidden ? StatusBar.hide() : StatusBar.show()).catch(() => undefined);
@@ -94,7 +87,7 @@ index df25a99f5..e6b230bc5 100644
  export const useNativeMobileChrome = (): void => {
    React.useEffect(() => {
      if (!isCapacitorMobileApp()) return;
-@@ -59,11 +76,17 @@ export const useNativeMobileChrome = (): void => {
+@@ -59,12 +69,21 @@ export const useNativeMobileChrome = (): void => {
            await StatusBar.setBackgroundColor({ color: themeBg }).catch(() => undefined);
            await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => undefined);
            await StatusBar.show().catch(() => undefined);
@@ -110,9 +103,13 @@ index df25a99f5..e6b230bc5 100644
 +          await StatusBar.hide().catch(() => undefined);
 +        }
        };
++      if (platform === 'android' && !root.classList.contains('oc-system-bars-hidden')) {
++        void WindowLayout.setSystemBarsHidden({ hidden: false }).catch(() => undefined);
++      }
        await applyStatusBar();
        const retry = window.setTimeout(() => void applyStatusBar(), 400);
-@@ -384,7 +407,7 @@ export const useNativeMobileChrome = (): void => {
+       cleanup.push(() => window.clearTimeout(retry));
+@@ -382,7 +401,7 @@ export const useNativeMobileChrome = (): void => {
        disposed = true;
        cleanup.forEach((remove) => remove());
        resetHardwareKeyboardDetection();
@@ -121,576 +118,657 @@ index df25a99f5..e6b230bc5 100644
        writeMobileKeyboardVar('--oc-keyboard-inset', null);
        writeMobileKeyboardVar('--oc-kb-layout', null);
        writeMobileKeyboardVar('--oc-kb-surface', null);
-diff --git a/packages/ui/src/components/chat/message/ToolOutputDialog.tsx b/packages/ui/src/components/chat/message/ToolOutputDialog.tsx
-index cf9410c33..293e4ffca 100644
---- a/packages/ui/src/components/chat/message/ToolOutputDialog.tsx
-+++ b/packages/ui/src/components/chat/message/ToolOutputDialog.tsx
-@@ -31,12 +31,22 @@ import { usePreviewDismissLayer } from '@/hooks/usePreviewDismissLayer';
- import { VirtualizedCodeBlock, type CodeLine } from './parts/VirtualizedCodeBlock';
- import { JsonTreeView } from '@/components/ui/JsonTreeView';
- import { StatusImage } from '@/components/ui/status-image';
-+import { stepImageScale, wheelZoomFactor } from '@/components/views/files/previews/imageZoom';
+diff --git a/packages/ui/src/components/chat/message/DOCUMENTATION.md b/packages/ui/src/components/chat/message/DOCUMENTATION.md
+index da37d5971..98694cd86 100644
+--- a/packages/ui/src/components/chat/message/DOCUMENTATION.md
++++ b/packages/ui/src/components/chat/message/DOCUMENTATION.md
+@@ -72,6 +72,50 @@ turn projection and scroll-follow policy.
+   bubble however long the inbox holds it: `pending` alone never changes it.
+ - Image preview measurements belong to their URL. An effect-based reset can
+   race the load event of a cached image and leave the viewer incorrectly sized.
++- The image viewer (`ImagePreviewDialog`, gestures in
++  `hooks/useImageViewerZoom.ts`, math in `imageViewerZoom.ts`) keeps its zoom
++  in the picture's own pixels, the files preview's unit: 1 draws one image
++  pixel per screen pixel, so a percentage reads the same in both viewers. The
++  drawn transform is relative to the fitted box, so the viewer divides by the
++  fit scale before it draws. A null zoom is fit and follows the box, so a
++  natural size that arrives late or a resize cannot leave the picture off
++  centre. Gestures do nothing until the picture's natural size is known,
++  since a zoom stored against the placeholder box would be read against the
++  real fit once the picture loads. Any zoom at or below fit becomes fit, so a
++  window that grows past a kept zoom shows the picture at fit, never smaller.
++- Escape and Android or mobile-web Back close the viewer through
++  `usePreviewDismissLayer`, like the Mermaid and document previews, so the Back
++  layer keeps its place in the stack while the gallery re-renders.
++- A new picture, and every opening, starts at fit with the controls showing.
++  The reset happens during render when the URL or the open state changes, so
++  the first frame of a new picture never draws with the previous one's zoom.
++- A zoomed picture pans against the space under the top bar while the bar
++  shows, so its top edge can come out from under it; with the bar hidden it
++  pans to the viewport's edge. Showing the bar again, or the bar changing
++  height (a rotation, a restored safe area), clamps the offset again. A
++  picture drawn at or below its box has no offset.
++- A tap on the picture toggles the bar, the gallery arrows and the phone's
++  system bars only after the double-tap window (280 ms). A second tap in it
++  within 32 px of the first is a double tap and zooms; one farther away counts
++  as two single taps. The viewer recognizes double taps itself and ignores the
++  browser's `dblclick`, whose timing and distance come from the system: a
++  slower system double click used to toggle the bar first and then zoom. A
++  finger that moves more than 8 px is a pan, never a tap. Hidden controls are
++  `inert`, so keyboard focus cannot land on a button nobody can see.
++- A press or touch that starts on a button or a link, such as the picture's
++  Retry, never pans and is never a tap, since panning there would cancel the
++  control's click and a tap would hide the controls. The backdrop closes on click, never on
++  press, so a pinch whose first finger lands on the margin keeps the viewer
++  open.
++- In Safari, gesture events arrive together with the touch pinch; a gesture
++  zooms only while no finger is on the screen, which is a trackpad pinch.
++- The viewer is a portal of its own, so it does what the shared dialog does at
++  the window's edges: while open it sets `oc-dialog-open`, which turns off the
++  desktop title bar's native drag region under the bar (that region would take
++  the clicks meant for the zoom and close buttons), and the bar keeps the
++  titlebar insets clear for the window controls. The picture stays full bleed;
++  the bar and the gallery arrows sit inside the side safe areas, so a phone's
++  landscape cutout cannot cover them.
+ - A quote popover's shadow belongs to the outer box that hugs its card. Keeping
+   it off the backdrop-filter element preserves the card's matching radius.
+ - Image downloads read an owner-supplied loader or an inline data/object URL.
+diff --git a/packages/ui/src/components/chat/message/ImagePreviewDialog.tsx b/packages/ui/src/components/chat/message/ImagePreviewDialog.tsx
+new file mode 100644
+index 000000000..02c80a96c
+--- /dev/null
++++ b/packages/ui/src/components/chat/message/ImagePreviewDialog.tsx
+@@ -0,0 +1,257 @@
++import React from 'react';
++import { createPortal } from 'react-dom';
++
++import { Icon } from '@/components/icon/Icon';
++import { toast } from '@/components/ui';
++import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
++import { StatusImage } from '@/components/ui/status-image';
++import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 +import { ImageZoomControls } from '@/components/views/files/previews/ImageZoomControls';
-+import {
-+    clampImageZoomOffset,
-+    zoomImageAt,
-+    type ImageZoom,
-+    type ImageZoomPoint,
-+} from './imageViewerZoom';
- import { Icon } from "@/components/icon/Icon";
- import { getToolIcon } from './parts/toolPresentation';
- import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
- import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
- import { useI18n, type I18nKey, type I18nParams } from '@/lib/i18n';
- import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
-+import { registerBackLayer } from '@/lib/mobileBackLayers';
-+import { setNativeSystemBarsHidden } from '@/apps/mobileNativeChrome';
- import { isVSCodeRuntime } from '@/lib/desktop';
- import { toast } from '@/components/ui';
- import { saveFile } from './parts/saveFile';
-@@ -270,6 +280,28 @@ const imageLoader = (image: GalleryItem | undefined): (() => Promise<Blob>) | nu
- 
- const EXTENSION_BY_IMAGE_MIME = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/svg+xml', 'svg']]);
- 
-+const DOUBLE_CLICK_ZOOM_SCALE = 2;
-+// A tap waits out the double-tap window before it toggles the controls.
-+const TAP_TOGGLE_DELAY_MS = 280;
-+// A finger that travels further than this is panning, not tapping.
-+const TAP_SLOP_PX = 8;
++import { stepImageScale } from '@/components/views/files/previews/imageZoom';
++import { useDialogOpenClass } from '@/hooks/useDialogOpenClass';
++import { useImagePreviewGallery, type ImagePreviewGalleryItem } from '@/hooks/useImagePreviewGallery';
++import { useImageViewerZoom } from '@/hooks/useImageViewerZoom';
++import { usePreviewDismissLayer } from '@/hooks/usePreviewDismissLayer';
++import { usePreviewOverlayState, usePreviewViewport } from '@/hooks/usePreviewOverlay';
++import { useSystemBarsHidden } from '@/hooks/useSystemBarsHidden';
++import { isVSCodeRuntime } from '@/lib/desktop';
++import { useI18n } from '@/lib/i18n';
++import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
++import { cn } from '@/lib/utils';
++import { saveFile } from './parts/saveFile';
++import type { ToolPopupContent } from './types';
 +
-+const touchDistance = (a: Touch, b: Touch): number => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
++const imageLoader = (image: ImagePreviewGalleryItem | undefined): (() => Promise<Blob>) | null => {
++    if (!image || isVSCodeRuntime()) return null;
++    if (image.load) return image.load;
++    const { url } = image;
++    if (/^(?:data|blob):/i.test(url)) return () => fetchBypassingRuntimeBridge(url).then((response) => response.blob());
++    return null;
++};
 +
-+const touchMidpoint = (a: Touch, b: Touch): ImageZoomPoint => ({
-+    x: (a.clientX + b.clientX) / 2,
-+    y: (a.clientY + b.clientY) / 2,
-+});
++const EXTENSION_BY_IMAGE_MIME = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/svg+xml', 'svg']]);
 +
-+// A touch that starts on a control keeps it: panning there would cancel the
-+// button's click.
-+const TOUCH_PAN_IGNORES = 'button, a, [role="button"], [role="link"]';
++const savedImageName = (filename: string | undefined, blob: Blob): string => {
++    const name = filename?.split(/[\\/]/).pop()?.trim() || 'image';
++    if (/\.[A-Za-z0-9]{2,5}$/.test(name)) return name;
++    return `${name}.${EXTENSION_BY_IMAGE_MIME.get(blob.type) ?? 'png'}`;
++};
 +
-+const startsOnControl = (target: EventTarget | null): boolean => (
-+    target instanceof Element && Boolean(target.closest(TOUCH_PAN_IGNORES))
-+);
++const GALLERY_ARROW_CLASS = 'absolute top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring transition-opacity duration-150 ease-out';
 +
-+/** The saved file's name: the image's own, given the extension of its format when it has none. */
- const savedImageName = (filename: string | undefined, blob: Blob): string => {
-     const name = filename?.split(/[\\/]/).pop()?.trim() || 'image';
-     if (/\.[A-Za-z0-9]{2,5}$/.test(name)) return name;
-@@ -279,8 +311,7 @@ const savedImageName = (filename: string | undefined, blob: Blob): string => {
- const ImagePreviewDialog: React.FC<{
-     popup: ToolPopupContent;
-     onOpenChange: (open: boolean) => void;
--    isMobile: boolean;
--}> = ({ popup, onOpenChange, isMobile }) => {
++export const ImagePreviewDialog: React.FC<{
++    popup: ToolPopupContent;
++    onOpenChange: (open: boolean) => void;
 +}> = ({ popup, onOpenChange }) => {
-     const { t, direction } = useI18n();
-     const gallery = React.useMemo(() => {
-         const baseImage = popup.image;
-@@ -307,6 +338,31 @@ const ImagePreviewDialog: React.FC<{
-     const { isRendered, isVisible, isTransitioning } = usePreviewOverlayState(popup.open);
-     const viewport = usePreviewViewport(popup.open);
- 
-+    // A null zoom is fit: the picture follows the box it is drawn in, so a
-+    // natural size that arrives late or a resize cannot leave it off centre.
-+    const [zoom, setZoom] = React.useState<ImageZoom | null>(null);
-+    const zoomRef = React.useRef(zoom);
-+    zoomRef.current = zoom;
-+    const overlayRef = React.useRef<HTMLDivElement | null>(null);
-+    const frameRef = React.useRef<HTMLDivElement | null>(null);
-+    const headerRef = React.useRef<HTMLDivElement | null>(null);
-+    const dragRef = React.useRef<{ pointerId: number; x: number; y: number } | null>(null);
-+    const [dragging, setDragging] = React.useState(false);
-+    // A tap on the picture hides the controls and the system bars, the way
-+    // every image viewer on a phone does; another tap brings them back.
-+    const [chromeVisible, setChromeVisible] = React.useState(true);
-+    const chromeVisibleRef = React.useRef(chromeVisible);
-+    chromeVisibleRef.current = chromeVisible;
-+    // A tap waits out the double-tap window: a second tap cancels the toggle
-+    // and zooms instead.
-+    const tapRef = React.useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
-+    const tapTimerRef = React.useRef<number | null>(null);
-+    const clearTapTimer = React.useCallback(() => {
-+        if (tapTimerRef.current === null) return;
-+        window.clearTimeout(tapTimerRef.current);
-+        tapTimerRef.current = null;
-+    }, []);
++    const { t, direction } = useI18n();
++    const { gallery, currentIndex, hasMultipleImages, showPrevious, showNext } = useImagePreviewGallery(popup, direction);
 +
-     React.useEffect(() => {
-         if (!popup.open || gallery.length === 0) {
-             return;
-@@ -380,14 +436,26 @@ const ImagePreviewDialog: React.FC<{
-         };
-     }, [direction, hasMultipleImages, onOpenChange, popup.open, showNext, showPrevious]);
- 
-+    // The Android and mobile-web Back button closes the viewer first, as it
-+    // closes every other layer on top of the app.
-+    React.useEffect(() => {
-+        if (!popup.open) return;
-+        return registerBackLayer(() => onOpenChange(false));
-+    }, [onOpenChange, popup.open]);
++    const [imageNaturalSize, setImageNaturalSize] = React.useState<{ url: string; width: number; height: number } | null>(null);
++    const { isRendered, isVisible, isTransitioning } = usePreviewOverlayState(popup.open);
++    const viewport = usePreviewViewport(popup.open);
++    usePreviewDismissLayer(popup.open, onOpenChange);
 +
-+    // The measured size belongs to one URL. Resetting it in an effect on URL
-+    // change raced the load event of an already-cached image, which left the
-+    // viewer stuck at its maximum box with wide dead margins around the image.
-     const currentImageUrl = currentImage?.url;
-     const currentNaturalSize = imageNaturalSize && imageNaturalSize.url === currentImageUrl
-         ? imageNaturalSize
-         : null;
- 
-+    // Fit fills the viewer: the picture opens edge to edge, as a gallery shows
-+    // one, instead of inside a frame with a margin on every side.
-     const imageDisplaySize = React.useMemo(() => {
--        const maxWidth = Math.max(160, viewport.width * (isMobile ? 0.86 : 0.75));
--        const maxHeight = Math.max(160, viewport.height * (isMobile ? 0.72 : 0.75));
++    const currentImage = gallery[currentIndex] ?? gallery[0] ?? popup.image;
++    const imageTitle = currentImage?.filename || popup.title || 'Image preview';
++    const loadCurrentImage = imageLoader(currentImage);
++    const currentFilename = currentImage?.filename;
++    const handleDownload = React.useCallback(async () => {
++        if (!loadCurrentImage) return;
++        try {
++            const blob = await loadCurrentImage();
++            await saveFile(new File([blob], savedImageName(currentFilename, blob), { type: blob.type }));
++        } catch {
++            toast.error(t('chat.image.downloadFailed'));
++        }
++    }, [currentFilename, loadCurrentImage, t]);
++    const currentImageUrl = currentImage?.url;
++    const currentNaturalSize = imageNaturalSize && imageNaturalSize.url === currentImageUrl
++        ? imageNaturalSize
++        : null;
++
++    const imageDisplaySize = React.useMemo(() => {
 +        const maxWidth = Math.max(160, viewport.width);
 +        const maxHeight = Math.max(160, viewport.height);
- 
-         if (!currentNaturalSize) {
-             return {
-@@ -404,14 +472,339 @@ const ImagePreviewDialog: React.FC<{
-             width: Math.max(1, Math.round(currentNaturalSize.width * scale)),
-             height: Math.max(1, Math.round(currentNaturalSize.height * scale)),
-         };
--    }, [currentNaturalSize, isMobile, viewport.height, viewport.width]);
++
++        if (!currentNaturalSize) {
++            return {
++                width: Math.round(maxWidth),
++                height: Math.round(maxHeight),
++            };
++        }
++
++        const widthScale = maxWidth / currentNaturalSize.width;
++        const heightScale = maxHeight / currentNaturalSize.height;
++        const scale = Math.min(widthScale, heightScale);
++
++        return {
++            width: Math.max(1, Math.round(currentNaturalSize.width * scale)),
++            height: Math.max(1, Math.round(currentNaturalSize.height * scale)),
++        };
 +    }, [currentNaturalSize, viewport.height, viewport.width]);
 +
-+    // The picture's own pixels per drawn pixel at fit: the drawn width over its
-+    // natural width. It is the unit the zoom buttons step, so a percentage reads
-+    // the same here as in the files preview.
 +    const fitScale = currentNaturalSize ? imageDisplaySize.width / currentNaturalSize.width : 1;
++    const {
++        overlayRef,
++        frameRef,
++        headerRef,
++        zoom,
++        shownZoom,
++        drawnScale,
++        chromeVisible,
++        dragging,
++        zoomToCenter,
++        showFit,
++        framePointerHandlers,
++    } = useImageViewerZoom({
++        open: popup.open,
++        rendered: isRendered,
++        ready: currentNaturalSize !== null,
++        imageUrl: currentImageUrl,
++        fitScale,
++        displaySize: imageDisplaySize,
++        viewport,
++    });
++    useSystemBarsHidden(popup.open && !chromeVisible);
++    useDialogOpenClass(popup.open);
 +
-+    const currentZoom = React.useCallback((): ImageZoom => (
-+        zoomRef.current ?? { scale: fitScale, x: 0, y: 0 }
-+    ), [fitScale]);
++    if (!isRendered || !currentImage || typeof document === 'undefined') {
++        return null;
++    }
 +
-+    const applyZoom = React.useCallback((next: ImageZoom) => {
-+        const element = frameRef.current;
-+        if (!element) return;
-+        const rect = element.getBoundingClientRect();
-+        const centerOffset = {
-+            x: rect.left + rect.width / 2 - viewport.width / 2,
-+            y: rect.top + rect.height / 2 - viewport.height / 2,
-+        };
-+        // The controls cover the top of the viewer, so a picture pans against
-+        // the space under them; hidden, it may use the whole viewer.
-+        const header = chromeVisibleRef.current ? headerRef.current : null;
-+        const topInset = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
-+        const clamped = clampImageZoomOffset(
-+            next,
-+            next.scale / fitScale,
-+            imageDisplaySize,
-+            viewport,
-+            centerOffset,
-+            { top: topInset, bottom: 0 },
-+        );
-+        zoomRef.current = clamped;
-+        setZoom(clamped);
-+    }, [fitScale, imageDisplaySize, viewport]);
-+
-+    // The buttons zoom around the picture's middle, so an offset the user set
-+    // stays where it is, scaled with the picture, instead of drifting.
-+    const zoomToCenter = React.useCallback((nextScale: number) => {
-+        const element = frameRef.current;
-+        if (!element) return;
-+        const rect = element.getBoundingClientRect();
-+        const middle = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-+        applyZoom(zoomImageAt(currentZoom(), nextScale, middle, middle, fitScale));
-+    }, [applyZoom, currentZoom, fitScale]);
-+
-+    // A new picture starts at fit; a zoom kept from the last one would open it
-+    // off centre.
-+    React.useEffect(() => {
-+        zoomRef.current = null;
-+        setZoom(null);
-+    }, [currentImage?.url, popup.open]);
-+
-+    // A viewer opens with its controls showing, like every other full-screen
-+    // picture on a phone.
-+    React.useEffect(() => {
-+        if (popup.open) setChromeVisible(true);
-+    }, [popup.open]);
-+
-+    // Hiding the controls hides the phone's own bars too. Restoring them on
-+    // close keeps the app's chrome back when the viewer is gone.
-+    React.useEffect(() => {
-+        if (!popup.open) return;
-+        setNativeSystemBarsHidden(!chromeVisible);
-+    }, [chromeVisible, popup.open]);
-+
-+    React.useEffect(() => {
-+        if (!popup.open) return;
-+        return () => setNativeSystemBarsHidden(false);
-+    }, [popup.open]);
-+
-+    // Showing the controls again shrinks the space a zoomed picture may use,
-+    // so an offset that reached the viewport's edge comes back under them.
-+    React.useEffect(() => {
-+        if (zoomRef.current) applyZoom(zoomRef.current);
-+    }, [applyZoom, chromeVisible]);
-+
-+    React.useEffect(() => clearTapTimer, [clearTapTimer]);
-+
-+    // A resize or a picture that finishes loading changes the box the zoom is
-+    // measured against; keep a stored offset inside the new one.
-+    React.useEffect(() => {
-+        if (!zoomRef.current) return;
-+        applyZoom(zoomRef.current);
-+    }, [applyZoom]);
-+
-+    // A taller bar (a rotation, a restored safe area) narrows the space under
-+    // it; a zoom that reached the old edge comes back inside the new one.
-+    React.useEffect(() => {
-+        const header = headerRef.current;
-+        if (!header || !popup.open || !isRendered) return;
-+        const observer = new ResizeObserver(() => {
-+            if (zoomRef.current) applyZoom(zoomRef.current);
-+        });
-+        observer.observe(header);
-+        return () => observer.disconnect();
-+    }, [applyZoom, isRendered, popup.open]);
-+
-+    // Native listeners: React's wheel and touch listeners are passive and could
-+    // not stop the page from zooming or scrolling instead of the picture. They
-+    // sit on the whole viewer, so a pinch that starts on its margin works.
-+    React.useEffect(() => {
-+        const overlay = overlayRef.current;
-+        const frame = frameRef.current;
-+        if (!overlay || !frame || !popup.open || !isRendered) return;
-+
-+        const imageCenter = (): ImageZoomPoint => {
-+            const rect = frame.getBoundingClientRect();
-+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-+        };
-+
-+        let touchCount = 0;
-+        let pinch: { distance: number; zoom: ImageZoom; point: ImageZoomPoint } | null = null;
-+        let touchPan: { x: number; y: number } | null = null;
-+        let gestureBase: ImageZoom | null = null;
-+
-+        const onWheel = (event: WheelEvent) => {
-+            if (!event.ctrlKey && !event.metaKey) return;
-+            event.preventDefault();
-+            clearTapTimer();
-+            tapRef.current = null;
-+            const current = currentZoom();
-+            applyZoom(zoomImageAt(
-+                current,
-+                current.scale * wheelZoomFactor(event.deltaY, event.deltaMode),
-+                { x: event.clientX, y: event.clientY },
-+                imageCenter(),
-+                fitScale,
-+            ));
-+        };
-+        const onTouchStart = (event: TouchEvent) => {
-+            touchCount = event.touches.length;
-+            if (event.touches.length !== 1) {
-+                // A second finger turns the gesture into a pinch, not a tap.
-+                clearTapTimer();
-+                tapRef.current = null;
-+            }
-+            if (event.touches.length === 2) {
-+                const [first, second] = [event.touches[0], event.touches[1]];
-+                pinch = {
-+                    distance: touchDistance(first, second),
-+                    zoom: currentZoom(),
-+                    point: touchMidpoint(first, second),
-+                };
-+                touchPan = null;
-+                return;
-+            }
-+            pinch = null;
-+            touchPan = event.touches.length === 1 && !startsOnControl(event.target)
-+                ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
-+                : null;
-+        };
-+        const onTouchMove = (event: TouchEvent) => {
-+            // A second finger can land on the margin, whose own touchstart the
-+            // picture never saw; the two-finger move still starts the pinch.
-+            if (!pinch && event.touches.length === 2) {
-+                clearTapTimer();
-+                tapRef.current = null;
-+                const [first, second] = [event.touches[0], event.touches[1]];
-+                pinch = {
-+                    distance: touchDistance(first, second),
-+                    zoom: currentZoom(),
-+                    point: touchMidpoint(first, second),
-+                };
-+            }
-+            if (pinch && event.touches.length === 2 && pinch.distance > 0) {
-+                event.preventDefault();
-+                const [first, second] = [event.touches[0], event.touches[1]];
-+                const point = touchMidpoint(first, second);
-+                const anchored = zoomImageAt(
-+                    pinch.zoom,
-+                    pinch.zoom.scale * (touchDistance(first, second) / pinch.distance),
-+                    pinch.point,
-+                    imageCenter(),
-+                    fitScale,
-+                );
-+                applyZoom({
-+                    ...anchored,
-+                    x: anchored.x + point.x - pinch.point.x,
-+                    y: anchored.y + point.y - pinch.point.y,
-+                });
-+                return;
-+            }
-+            const shown = currentZoom();
-+            if (touchPan && event.touches.length === 1 && shown.scale > fitScale) {
-+                event.preventDefault();
-+                const touch = event.touches[0];
-+                applyZoom({
-+                    ...shown,
-+                    x: shown.x + touch.clientX - touchPan.x,
-+                    y: shown.y + touch.clientY - touchPan.y,
-+                });
-+                touchPan = { x: touch.clientX, y: touch.clientY };
-+            }
-+        };
-+        const onTouchEnd = (event: TouchEvent) => {
-+            touchCount = event.touches.length;
-+            if (event.touches.length < 2) pinch = null;
-+            touchPan = event.touches.length === 1 && !startsOnControl(event.target)
-+                ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
-+                : null;
-+        };
-+        // iOS sends gesture events alongside the touch pinch above; only a
-+        // trackpad pinch in Safari, with no finger on the screen, zooms here.
-+        const onGestureStart = (event: GestureEvent) => {
-+            event.preventDefault();
-+            gestureBase = touchCount > 0 ? null : currentZoom();
-+        };
-+        const onGestureChange = (event: GestureEvent) => {
-+            event.preventDefault();
-+            if (!gestureBase) return;
-+            applyZoom(zoomImageAt(
-+                gestureBase,
-+                gestureBase.scale * event.scale,
-+                { x: event.clientX, y: event.clientY },
-+                imageCenter(),
-+                fitScale,
-+            ));
-+        };
-+        const onGestureEnd = (event: GestureEvent) => {
-+            event.preventDefault();
-+            gestureBase = null;
-+        };
-+        const onDoubleClick = (event: MouseEvent) => {
-+            // The first tap of the pair already queued a control toggle; the
-+            // second one zooms instead.
-+            clearTapTimer();
-+            tapRef.current = null;
-+            const current = currentZoom();
-+            if (current.scale > fitScale) {
-+                zoomRef.current = null;
-+                setZoom(null);
-+                return;
-+            }
-+            applyZoom(zoomImageAt(
-+                current,
-+                current.scale * DOUBLE_CLICK_ZOOM_SCALE,
-+                { x: event.clientX, y: event.clientY },
-+                imageCenter(),
-+                fitScale,
-+            ));
-+        };
-+
-+        overlay.addEventListener('wheel', onWheel, { passive: false });
-+        overlay.addEventListener('touchstart', onTouchStart, { passive: true });
-+        overlay.addEventListener('touchmove', onTouchMove, { passive: false });
-+        overlay.addEventListener('touchend', onTouchEnd, { passive: true });
-+        overlay.addEventListener('touchcancel', onTouchEnd, { passive: true });
-+        overlay.addEventListener('gesturestart', onGestureStart);
-+        overlay.addEventListener('gesturechange', onGestureChange);
-+        overlay.addEventListener('gestureend', onGestureEnd);
-+        frame.addEventListener('dblclick', onDoubleClick);
-+        return () => {
-+            overlay.removeEventListener('wheel', onWheel);
-+            overlay.removeEventListener('touchstart', onTouchStart);
-+            overlay.removeEventListener('touchmove', onTouchMove);
-+            overlay.removeEventListener('touchend', onTouchEnd);
-+            overlay.removeEventListener('touchcancel', onTouchEnd);
-+            overlay.removeEventListener('gesturestart', onGestureStart);
-+            overlay.removeEventListener('gesturechange', onGestureChange);
-+            overlay.removeEventListener('gestureend', onGestureEnd);
-+            frame.removeEventListener('dblclick', onDoubleClick);
-+        };
-+    }, [applyZoom, clearTapTimer, currentImage?.url, currentZoom, fitScale, isRendered, popup.open]);
-+
-+    // One tap hides the controls and the system bars; a second tap inside the
-+    // double-tap window cancels the toggle, and the dblclick handler zooms.
-+    const scheduleChromeToggle = React.useCallback(() => {
-+        if (tapTimerRef.current !== null) {
-+            clearTapTimer();
-+            return;
-+        }
-+        tapTimerRef.current = window.setTimeout(() => {
-+            tapTimerRef.current = null;
-+            setChromeVisible((visible) => !visible);
-+        }, TAP_TOGGLE_DELAY_MS);
-+    }, [clearTapTimer]);
-+
-+    const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-+        if (event.button !== 0) return;
-+        tapRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-+        if (event.pointerType !== 'mouse' || currentZoom().scale <= fitScale) return;
-+        event.preventDefault();
-+        event.currentTarget.setPointerCapture(event.pointerId);
-+        dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-+        setDragging(true);
-+    };
-+
-+    const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-+        const tap = tapRef.current;
-+        if (tap && tap.pointerId === event.pointerId && !tap.moved
-+            && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > TAP_SLOP_PX) {
-+            tap.moved = true;
-+        }
-+        const drag = dragRef.current;
-+        if (!drag || drag.pointerId !== event.pointerId) return;
-+        const shown = currentZoom();
-+        applyZoom({
-+            ...shown,
-+            x: shown.x + event.clientX - drag.x,
-+            y: shown.y + event.clientY - drag.y,
-+        });
-+        dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-+    };
-+
-+    const handlePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
-+        const tap = tapRef.current;
-+        if (tap && tap.pointerId === event.pointerId) {
-+            tapRef.current = null;
-+            if (event.type === 'pointerup' && !tap.moved) scheduleChromeToggle();
-+        }
-+        if (dragRef.current?.pointerId !== event.pointerId) return;
-+        dragRef.current = null;
-+        setDragging(false);
-+    };
- 
-     if (!isRendered || !currentImage || typeof document === 'undefined') {
-         return null;
-     }
- 
-+    // The picture at fit, and how much bigger than its box it draws. The zoom
-+    // buttons step the picture's own pixels, the same ladder the files preview
-+    // steps; the transform is relative to the box, so the two convert here.
-+    const shownZoom = zoom ?? { scale: fitScale, x: 0, y: 0 };
-+    const drawnScale = shownZoom.scale / fitScale;
-+
-     const content = (
--        <div className={cn('fixed inset-0 z-50', popup.open ? 'pointer-events-auto' : 'pointer-events-none')}>
++    const content = (
 +        <div
 +            ref={overlayRef}
 +            className={cn('fixed inset-0 z-50', popup.open ? 'pointer-events-auto' : 'pointer-events-none')}
 +            style={{ touchAction: 'none' }}
 +        >
-+            {/* A click, not a press: a pinch that starts on the margin must
-+                not close the viewer when its first finger lands there. */}
-             <div
-                 aria-hidden="true"
-                 className={cn(
-@@ -419,7 +812,7 @@ const ImagePreviewDialog: React.FC<{
-                     isTransitioning && 'transition-opacity duration-150 ease-out',
-                     isVisible ? 'opacity-100' : 'opacity-0'
-                 )}
--                onMouseDown={() => onOpenChange(false)}
++            <div
++                aria-hidden="true"
++                className={cn(
++                    'oc-glass-backdrop absolute inset-0 bg-surface-overlay/60',
++                    isTransitioning && 'transition-opacity duration-150 ease-out',
++                    isVisible ? 'opacity-100' : 'opacity-0'
++                )}
 +                onClick={() => onOpenChange(false)}
-             />
- 
-             {hasMultipleImages && (
-@@ -430,7 +823,10 @@ const ImagePreviewDialog: React.FC<{
-                                 type="button"
-                                 onMouseDown={(event) => event.stopPropagation()}
-                                 onClick={showPrevious}
--                                className="absolute inset-s-3 top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring"
-+                                className={cn(
-+                                    'absolute inset-s-3 top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring transition-opacity duration-150 ease-out',
-+                                    chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
-+                                )}
-                                 aria-label={t('chat.toolOutputDialog.image.previousAria')}
-                             >
-                                 <Icon name="arrow-left-s" className="h-6 w-6" />
-@@ -444,7 +840,10 @@ const ImagePreviewDialog: React.FC<{
-                                 type="button"
-                                 onMouseDown={(event) => event.stopPropagation()}
-                                 onClick={showNext}
--                                className="absolute inset-e-3 top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring"
-+                                className={cn(
-+                                    'absolute inset-e-3 top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring transition-opacity duration-150 ease-out',
-+                                    chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
-+                                )}
-                                 aria-label={t('chat.toolOutputDialog.image.nextAria')}
-                             >
-                                 <Icon name="arrow-right-s" className="h-6 w-6" />
-@@ -455,42 +854,74 @@ const ImagePreviewDialog: React.FC<{
-                 </>
-             )}
- 
-+            {/* The controls stay on the viewport's top edge, on their own
-+                surface: a zoomed picture draws under them, so on its own the
-+                line would vanish over a pale one. A tap on the picture fades
-+                them away, and the picture then pans to the viewport's edge. */}
-             <div
++            />
++
++            {hasMultipleImages && (
++                <div className="oc-side-safe-area pointer-events-none absolute inset-0">
++                    <div className="relative h-full">
++                        <Tooltip>
++                            <TooltipTrigger asChild>
++                                <button
++                                    type="button"
++                                    onMouseDown={(event) => event.stopPropagation()}
++                                    onClick={showPrevious}
++                                    className={cn(GALLERY_ARROW_CLASS, 'inset-s-3', chromeVisible ? 'pointer-events-auto opacity-100' : 'opacity-0')}
++                                    inert={!chromeVisible || undefined}
++                                    aria-label={t('chat.toolOutputDialog.image.previousAria')}
++                                >
++                                    <Icon name="arrow-left-s" className="h-6 w-6" />
++                                </button>
++                            </TooltipTrigger>
++                            <TooltipContent side="top" sideOffset={6}>{t('chat.toolOutputDialog.image.previousAria')}</TooltipContent>
++                        </Tooltip>
++                        <Tooltip>
++                            <TooltipTrigger asChild>
++                                <button
++                                    type="button"
++                                    onMouseDown={(event) => event.stopPropagation()}
++                                    onClick={showNext}
++                                    className={cn(GALLERY_ARROW_CLASS, 'inset-e-3', chromeVisible ? 'pointer-events-auto opacity-100' : 'opacity-0')}
++                                    inert={!chromeVisible || undefined}
++                                    aria-label={t('chat.toolOutputDialog.image.nextAria')}
++                                >
++                                    <Icon name="arrow-right-s" className="h-6 w-6" />
++                                </button>
++                            </TooltipTrigger>
++                            <TooltipContent side="top" sideOffset={6}>{t('chat.toolOutputDialog.image.nextAria')}</TooltipContent>
++                        </Tooltip>
++                    </div>
++                </div>
++            )}
++
++            <div
 +                ref={headerRef}
-                 className={cn(
--                    'absolute inset-0 flex items-center justify-center pointer-events-none',
--                    isMobile ? 'p-2.5' : 'p-4'
-+                    'absolute inset-x-0 top-0 z-20 flex items-center gap-2 border-b border-edge-muted bg-surface-elevated px-3 pb-2',
++                inert={!chromeVisible || undefined}
++                className={cn(
++                    'oc-side-safe-area absolute inset-x-0 top-0 z-20 border-b border-edge-muted bg-surface-elevated pb-2',
 +                    'pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+8px)]',
 +                    'transition-opacity duration-150 ease-out',
 +                    isVisible && chromeVisible ? 'opacity-100' : 'opacity-0',
 +                    !chromeVisible && 'pointer-events-none'
-                 )}
-             >
-+                <div className="min-w-0 flex-1 text-surface-elevated-foreground typography-ui-header font-semibold truncate" title={imageTitle}>
-+                    {imageTitle}
-+                </div>
-+                <div className="flex shrink-0 items-center gap-0.5">
-+                    <ImageZoomControls
-+                        percent={shownZoom.scale * 100}
-+                        atFit={zoom === null}
-+                        disabled={!currentNaturalSize}
-+                        onZoomOut={() => zoomToCenter(stepImageScale(shownZoom.scale, -1))}
-+                        onZoomIn={() => zoomToCenter(stepImageScale(shownZoom.scale, 1))}
-+                        onActualSize={() => zoomToCenter(1)}
-+                        onFit={() => {
-+                            zoomRef.current = null;
-+                            setZoom(null);
-+                        }}
-+                    />
-+                    {loadCurrentImage ? (
-+                        <ToolbarTooltipButton label={t('chat.image.download')} icon="download" onClick={() => { void handleDownload(); }} />
-+                    ) : null}
-+                    <ToolbarTooltipButton
-+                        label={t('chat.toolOutputDialog.image.closeAria')}
-+                        icon="close"
-+                        onClick={() => onOpenChange(false)}
-+                    />
++                )}
++            >
++                <div className="flex items-center gap-2 ps-[var(--oc-titlebar-start-inset,0.75rem)] pe-[var(--oc-titlebar-end-inset,0.75rem)]">
++                    <div className="min-w-0 flex-1 text-surface-elevated-foreground typography-ui-header font-semibold truncate" title={imageTitle}>
++                        {imageTitle}
++                    </div>
++                    <div className="flex shrink-0 items-center gap-0.5">
++                        <ImageZoomControls
++                            percent={shownZoom.scale * 100}
++                            atFit={zoom === null}
++                            disabled={!currentNaturalSize}
++                            onZoomOut={() => zoomToCenter(stepImageScale(shownZoom.scale, -1))}
++                            onZoomIn={() => zoomToCenter(stepImageScale(shownZoom.scale, 1))}
++                            onActualSize={() => zoomToCenter(1)}
++                            onFit={showFit}
++                        />
++                        {loadCurrentImage ? (
++                            <ToolbarTooltipButton label={t('chat.image.download')} icon="download" onClick={() => { void handleDownload(); }} />
++                        ) : null}
++                        <ToolbarTooltipButton
++                            label={t('chat.toolOutputDialog.image.closeAria')}
++                            icon="close"
++                            onClick={() => onOpenChange(false)}
++                        />
++                    </div>
 +                </div>
 +            </div>
 +
 +            <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
-                 <div
++                <div
 +                    ref={frameRef}
-                     className={cn(
--                        'pointer-events-auto flex flex-col gap-2',
++                    className={cn(
 +                        'pointer-events-auto relative select-none',
-                         isTransitioning && 'transition-opacity duration-150 ease-out',
--                        isVisible ? 'opacity-100' : 'opacity-0'
++                        isTransitioning && 'transition-opacity duration-150 ease-out',
 +                        isVisible ? 'opacity-100' : 'opacity-0',
 +                        drawnScale > 1 && (dragging ? 'cursor-grabbing' : 'cursor-grab')
-                     )}
--                    style={{ width: `${imageDisplaySize.width}px` }}
++                    )}
 +                    style={{
 +                        width: `${imageDisplaySize.width}px`,
 +                        height: `${imageDisplaySize.height}px`,
 +                    }}
-+                    onPointerDown={handlePointerDown}
-+                    onPointerMove={handlePointerMove}
-+                    onPointerUp={handlePointerEnd}
-+                    onPointerCancel={handlePointerEnd}
-                 >
++                    {...framePointerHandlers}
++                >
++                    <StatusImage
++                        src={currentImage.url}
++                        alt={imageTitle}
++                        variant="large"
++                        style={{ width: `${imageDisplaySize.width}px`, height: `${imageDisplaySize.height}px` }}
++                        imgClassName="block h-full w-full object-contain"
++                        imgStyle={drawnScale !== 1 || shownZoom.x !== 0 || shownZoom.y !== 0
++                            ? { transform: `translate(${shownZoom.x}px, ${shownZoom.y}px) scale(${drawnScale})` }
++                            : undefined}
++                        lazy
++                        onLoad={(element) => {
++                            const width = element.naturalWidth;
++                            const height = element.naturalHeight;
++                            const url = element.getAttribute('src') ?? '';
++                            if (width > 0 && height > 0) {
++                                setImageNaturalSize((previous) => {
++                                    if (previous && previous.url === url && previous.width === width && previous.height === height) {
++                                        return previous;
++                                    }
++                                    return { url, width, height };
++                                });
++                            }
++                        }}
++                    />
++                </div>
++            </div>
++        </div>
++    );
++
++    return createPortal(content, document.body);
++};
+diff --git a/packages/ui/src/components/chat/message/ToolOutputDialog.tsx b/packages/ui/src/components/chat/message/ToolOutputDialog.tsx
+index cf9410c33..7233437c9 100644
+--- a/packages/ui/src/components/chat/message/ToolOutputDialog.tsx
++++ b/packages/ui/src/components/chat/message/ToolOutputDialog.tsx
+@@ -28,18 +28,15 @@ import { DiffViewToggle } from './DiffViewToggle';
+ import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
+ import { useDefaultDiffViewMode } from './useDefaultDiffViewMode';
+ import { usePreviewDismissLayer } from '@/hooks/usePreviewDismissLayer';
++import { usePreviewOverlayState, usePreviewViewport } from '@/hooks/usePreviewOverlay';
++import { ImagePreviewDialog } from './ImagePreviewDialog';
+ import { VirtualizedCodeBlock, type CodeLine } from './parts/VirtualizedCodeBlock';
+ import { JsonTreeView } from '@/components/ui/JsonTreeView';
+-import { StatusImage } from '@/components/ui/status-image';
+ import { Icon } from "@/components/icon/Icon";
+ import { getToolIcon } from './parts/toolPresentation';
+ import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
+-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+ import { useI18n, type I18nKey, type I18nParams } from '@/lib/i18n';
+-import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
+-import { isVSCodeRuntime } from '@/lib/desktop';
+-import { toast } from '@/components/ui';
+-import { saveFile } from './parts/saveFile';
++import { runtimeFetch } from '@/lib/runtime-fetch';
+ import { MermaidLoadFailure, getMermaidDataUrlSourcePromise, isCurrentMermaidLoadRequest, isMermaidLoadFailure, nextMermaidLoadRequestId } from './toolOutputDialogMermaid';
+ import { PIERRE_DIFF_TINT_CSS, PIERRE_SEPARATOR_CSS } from '@/lib/shiki/pierreDiffTint';
+ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+@@ -52,7 +49,6 @@ interface ToolOutputDialogProps {
+ 
+ const mermaidLoadFailure = (key: I18nKey, params?: I18nParams): MermaidLoadFailure => new MermaidLoadFailure(key, params);
+ 
+-const PREVIEW_ANIMATION_MS = 150;
+ const MERMAID_DIALOG_HEADER_HEIGHT = 40;
+ const MERMAID_ASPECT_RETRY_DELAY_MS = 120;
+ const MERMAID_ASPECT_MAX_RETRIES = 3;
+@@ -111,13 +107,6 @@ const usePierreThemeConfig = (): PierreThemeConfig => {
+     };
+ };
+ 
+-type ViewportSize = { width: number; height: number };
+-
+-const getWindowViewport = (): ViewportSize => ({
+-    width: typeof window !== 'undefined' ? window.innerWidth : 0,
+-    height: typeof window !== 'undefined' ? window.innerHeight : 0,
+-});
+-
+ const PREVIEW_VIEWPORT_LIMITS = {
+     mobile: { widthRatio: 0.94, heightRatio: 0.86, padding: 10 },
+     desktop: { widthRatio: 0.8, heightRatio: 0.8, padding: 16 },
+@@ -188,333 +177,6 @@ const getSvgAspectRatio = (svg: SVGElement): number | null => {
+     return null;
+ };
+ 
+-const usePreviewOverlayState = (open: boolean) => {
+-    const [isRendered, setIsRendered] = React.useState(open);
+-    const [isVisible, setIsVisible] = React.useState(open);
+-    const [isTransitioning, setIsTransitioning] = React.useState(false);
+-
+-    React.useEffect(() => {
+-        if (open) {
+-            setIsRendered(true);
+-            setIsTransitioning(true);
+-            if (typeof window === 'undefined') {
+-                setIsVisible(true);
+-                return;
+-            }
+-
+-            const raf = window.requestAnimationFrame(() => {
+-                setIsVisible(true);
+-            });
+-
+-            const doneId = window.setTimeout(() => {
+-                setIsTransitioning(false);
+-            }, PREVIEW_ANIMATION_MS);
+-
+-            return () => {
+-                window.cancelAnimationFrame(raf);
+-                window.clearTimeout(doneId);
+-            };
+-        }
+-
+-        setIsVisible(false);
+-        setIsTransitioning(true);
+-        if (typeof window === 'undefined') {
+-            setIsRendered(false);
+-            return;
+-        }
+-
+-        const timeoutId = window.setTimeout(() => {
+-            setIsRendered(false);
+-            setIsTransitioning(false);
+-        }, PREVIEW_ANIMATION_MS);
+-
+-        return () => {
+-            window.clearTimeout(timeoutId);
+-        };
+-    }, [open]);
+-
+-    return { isRendered, isVisible, isTransitioning };
+-};
+-
+-const usePreviewViewport = (open: boolean) => {
+-    const [viewport, setViewport] = React.useState<ViewportSize>(getWindowViewport);
+-
+-    React.useEffect(() => {
+-        if (!open || typeof window === 'undefined') {
+-            return;
+-        }
+-
+-        const onResize = () => {
+-            setViewport(getWindowViewport());
+-        };
+-
+-        onResize();
+-        window.addEventListener('resize', onResize);
+-        return () => {
+-            window.removeEventListener('resize', onResize);
+-        };
+-    }, [open]);
+-
+-    return viewport;
+-};
+-
+-type GalleryItem = NonNullable<NonNullable<ToolPopupContent['image']>['gallery']>[number];
+-
+-const imageLoader = (image: GalleryItem | undefined): (() => Promise<Blob>) | null => {
+-    if (!image || isVSCodeRuntime()) return null;
+-    if (image.load) return image.load;
+-    const { url } = image;
+-    if (/^(?:data|blob):/i.test(url)) return () => fetchBypassingRuntimeBridge(url).then((response) => response.blob());
+-    return null;
+-};
+-
+-const EXTENSION_BY_IMAGE_MIME = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/svg+xml', 'svg']]);
+-
+-const savedImageName = (filename: string | undefined, blob: Blob): string => {
+-    const name = filename?.split(/[\\/]/).pop()?.trim() || 'image';
+-    if (/\.[A-Za-z0-9]{2,5}$/.test(name)) return name;
+-    return `${name}.${EXTENSION_BY_IMAGE_MIME.get(blob.type) ?? 'png'}`;
+-};
+-
+-const ImagePreviewDialog: React.FC<{
+-    popup: ToolPopupContent;
+-    onOpenChange: (open: boolean) => void;
+-    isMobile: boolean;
+-}> = ({ popup, onOpenChange, isMobile }) => {
+-    const { t, direction } = useI18n();
+-    const gallery = React.useMemo(() => {
+-        const baseImage = popup.image;
+-        if (!baseImage) return [] as GalleryItem[];
+-        const fromPopup = Array.isArray(baseImage.gallery)
+-            ? baseImage.gallery.filter((item): item is GalleryItem => Boolean(item?.url))
+-            : [];
+-
+-        if (fromPopup.length > 0) {
+-            return fromPopup;
+-        }
+-
+-        return [{
+-            url: baseImage.url,
+-            mimeType: baseImage.mimeType,
+-            filename: baseImage.filename,
+-            size: baseImage.size,
+-            load: baseImage.load,
+-        }];
+-    }, [popup.image]);
+-
+-    const [currentIndex, setCurrentIndex] = React.useState(0);
+-    const [imageNaturalSize, setImageNaturalSize] = React.useState<{ url: string; width: number; height: number } | null>(null);
+-    const { isRendered, isVisible, isTransitioning } = usePreviewOverlayState(popup.open);
+-    const viewport = usePreviewViewport(popup.open);
+-
+-    React.useEffect(() => {
+-        if (!popup.open || gallery.length === 0) {
+-            return;
+-        }
+-
+-        const requestedIndex = typeof popup.image?.index === 'number' ? popup.image.index : -1;
+-        if (requestedIndex >= 0 && requestedIndex < gallery.length) {
+-            setCurrentIndex(requestedIndex);
+-            return;
+-        }
+-
+-        const matchingIndex = popup.image?.url
+-            ? gallery.findIndex((item) => item.url === popup.image?.url)
+-            : -1;
+-        setCurrentIndex(matchingIndex >= 0 ? matchingIndex : 0);
+-    }, [gallery, popup.image?.index, popup.image?.url, popup.open]);
+-
+-    const currentImage = gallery[currentIndex] ?? gallery[0] ?? popup.image;
+-    const imageTitle = currentImage?.filename || popup.title || 'Image preview';
+-    const loadCurrentImage = imageLoader(currentImage);
+-    const currentFilename = currentImage?.filename;
+-    const handleDownload = React.useCallback(async () => {
+-        if (!loadCurrentImage) return;
+-        try {
+-            const blob = await loadCurrentImage();
+-            await saveFile(new File([blob], savedImageName(currentFilename, blob), { type: blob.type }));
+-        } catch {
+-            toast.error(t('chat.image.downloadFailed'));
+-        }
+-    }, [currentFilename, loadCurrentImage, t]);
+-    const hasMultipleImages = gallery.length > 1;
+-
+-    const showPrevious = React.useCallback(() => {
+-        if (gallery.length <= 1) return;
+-        setCurrentIndex((prev) => (prev - 1 + gallery.length) % gallery.length);
+-    }, [gallery.length]);
+-
+-    const showNext = React.useCallback(() => {
+-        if (gallery.length <= 1) return;
+-        setCurrentIndex((prev) => (prev + 1) % gallery.length);
+-    }, [gallery.length]);
+-
+-    React.useEffect(() => {
+-        if (!popup.open) {
+-            return;
+-        }
+-
+-        const onKeyDown = (event: KeyboardEvent) => {
+-            if (event.key === 'Escape') {
+-                onOpenChange(false);
+-                return;
+-            }
+-
+-            const previousKey = direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
+-            const nextKey = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+-            if (event.key === previousKey && hasMultipleImages) {
+-                event.preventDefault();
+-                showPrevious();
+-                return;
+-            }
+-
+-            if (event.key === nextKey && hasMultipleImages) {
+-                event.preventDefault();
+-                showNext();
+-            }
+-        };
+-
+-        window.addEventListener('keydown', onKeyDown);
+-        return () => {
+-            window.removeEventListener('keydown', onKeyDown);
+-        };
+-    }, [direction, hasMultipleImages, onOpenChange, popup.open, showNext, showPrevious]);
+-
+-    const currentImageUrl = currentImage?.url;
+-    const currentNaturalSize = imageNaturalSize && imageNaturalSize.url === currentImageUrl
+-        ? imageNaturalSize
+-        : null;
+-
+-    const imageDisplaySize = React.useMemo(() => {
+-        const maxWidth = Math.max(160, viewport.width * (isMobile ? 0.86 : 0.75));
+-        const maxHeight = Math.max(160, viewport.height * (isMobile ? 0.72 : 0.75));
+-
+-        if (!currentNaturalSize) {
+-            return {
+-                width: Math.round(maxWidth),
+-                height: Math.round(maxHeight),
+-            };
+-        }
+-
+-        const widthScale = maxWidth / currentNaturalSize.width;
+-        const heightScale = maxHeight / currentNaturalSize.height;
+-        const scale = Math.min(widthScale, heightScale);
+-
+-        return {
+-            width: Math.max(1, Math.round(currentNaturalSize.width * scale)),
+-            height: Math.max(1, Math.round(currentNaturalSize.height * scale)),
+-        };
+-    }, [currentNaturalSize, isMobile, viewport.height, viewport.width]);
+-
+-    if (!isRendered || !currentImage || typeof document === 'undefined') {
+-        return null;
+-    }
+-
+-    const content = (
+-        <div className={cn('fixed inset-0 z-50', popup.open ? 'pointer-events-auto' : 'pointer-events-none')}>
+-            <div
+-                aria-hidden="true"
+-                className={cn(
+-                    'oc-glass-backdrop absolute inset-0 bg-surface-overlay/60',
+-                    isTransitioning && 'transition-opacity duration-150 ease-out',
+-                    isVisible ? 'opacity-100' : 'opacity-0'
+-                )}
+-                onMouseDown={() => onOpenChange(false)}
+-            />
+-
+-            {hasMultipleImages && (
+-                <>
+-                    <Tooltip>
+-                        <TooltipTrigger asChild>
+-                            <button
+-                                type="button"
+-                                onMouseDown={(event) => event.stopPropagation()}
+-                                onClick={showPrevious}
+-                                className="absolute inset-s-3 top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring"
+-                                aria-label={t('chat.toolOutputDialog.image.previousAria')}
+-                            >
+-                                <Icon name="arrow-left-s" className="h-6 w-6" />
+-                            </button>
+-                        </TooltipTrigger>
+-                        <TooltipContent side="top" sideOffset={6}>{t('chat.toolOutputDialog.image.previousAria')}</TooltipContent>
+-                    </Tooltip>
+-                    <Tooltip>
+-                        <TooltipTrigger asChild>
+-                            <button
+-                                type="button"
+-                                onMouseDown={(event) => event.stopPropagation()}
+-                                onClick={showNext}
+-                                className="absolute inset-e-3 top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring"
+-                                aria-label={t('chat.toolOutputDialog.image.nextAria')}
+-                            >
+-                                <Icon name="arrow-right-s" className="h-6 w-6" />
+-                            </button>
+-                        </TooltipTrigger>
+-                        <TooltipContent side="top" sideOffset={6}>{t('chat.toolOutputDialog.image.nextAria')}</TooltipContent>
+-                    </Tooltip>
+-                </>
+-            )}
+-
+-            <div
+-                className={cn(
+-                    'absolute inset-0 flex items-center justify-center pointer-events-none',
+-                    isMobile ? 'p-2.5' : 'p-4'
+-                )}
+-            >
+-                <div
+-                    className={cn(
+-                        'pointer-events-auto flex flex-col gap-2',
+-                        isTransitioning && 'transition-opacity duration-150 ease-out',
+-                        isVisible ? 'opacity-100' : 'opacity-0'
+-                    )}
+-                    style={{ width: `${imageDisplaySize.width}px` }}
+-                >
 -                    <div className="flex items-center justify-between gap-2">
 -                        <div className="min-w-0 flex-1 text-foreground typography-ui-header font-semibold truncate" title={imageTitle}>
 -                            {imageTitle}
@@ -707,19 +785,40 @@ index cf9410c33..293e4ffca 100644
 -                        </div>
 -                    </div>
 -
-                     <StatusImage
-                         src={currentImage.url}
-                         alt={imageTitle}
-                         variant="large"
-                         style={{ width: `${imageDisplaySize.width}px`, height: `${imageDisplaySize.height}px` }}
-                         imgClassName="block h-full w-full object-contain"
-+                        imgStyle={drawnScale !== 1 || shownZoom.x !== 0 || shownZoom.y !== 0
-+                            ? { transform: `translate(${shownZoom.x}px, ${shownZoom.y}px) scale(${drawnScale})` }
-+                            : undefined}
-                         lazy
-                         onLoad={(element) => {
-                             const width = element.naturalWidth;
-@@ -1031,7 +1462,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
+-                    <StatusImage
+-                        src={currentImage.url}
+-                        alt={imageTitle}
+-                        variant="large"
+-                        style={{ width: `${imageDisplaySize.width}px`, height: `${imageDisplaySize.height}px` }}
+-                        imgClassName="block h-full w-full object-contain"
+-                        lazy
+-                        onLoad={(element) => {
+-                            const width = element.naturalWidth;
+-                            const height = element.naturalHeight;
+-                            const url = element.getAttribute('src') ?? '';
+-                            if (width > 0 && height > 0) {
+-                                setImageNaturalSize((previous) => {
+-                                    if (previous && previous.url === url && previous.width === width && previous.height === height) {
+-                                        return previous;
+-                                    }
+-                                    return { url, width, height };
+-                                });
+-                            }
+-                        }}
+-                    />
+-                </div>
+-            </div>
+-        </div>
+-    );
+-
+-    return createPortal(content, document.body);
+-};
+-
+-
+ const DialogUnifiedDiff: React.FC<{
+     popup: ToolPopupContent;
+     diffViewMode: DiffViewMode;
+@@ -1031,7 +693,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
      }, [defaultDiffViewMode, popup.open, popup.title]);
  
      if (popup.image) {
@@ -861,42 +960,23 @@ index 000000000..ea53febe9
 +});
 diff --git a/packages/ui/src/components/chat/message/imageViewerZoom.ts b/packages/ui/src/components/chat/message/imageViewerZoom.ts
 new file mode 100644
-index 000000000..bb422390a
+index 000000000..e2b8c812a
 --- /dev/null
 +++ b/packages/ui/src/components/chat/message/imageViewerZoom.ts
-@@ -0,0 +1,90 @@
-+/**
-+ * A zoom the chat image viewer applies to the picture it shows. `scale` is in
-+ * the picture's own pixels, the files preview's unit: 1 draws one image pixel
-+ * per screen pixel, so a percentage means the same in both viewers. `x` and `y`
-+ * offset the drawn picture from the middle of its box.
-+ */
+@@ -0,0 +1,58 @@
 +export type ImageZoom = { scale: number; x: number; y: number };
 +
 +type ImageZoomSize = { width: number; height: number };
 +export type ImageZoomPoint = { x: number; y: number };
 +
-+/** The part of the viewer a picture may use, in pixels from its edges. */
 +type ImageZoomInsets = { top: number; bottom: number };
 +
-+/** The files preview's ceiling: sixteen times the picture's own pixels. */
 +export const IMAGE_ZOOM_MAX_SCALE = 16;
 +
-+/**
-+ * Keeps a zoom inside the files preview's range. Fit is the floor: a picture
-+ * smaller than its box fits above 100%, so the ceiling follows it, and one
-+ * whose fit already sits under 100% stops at fit instead of shrinking past the
-+ * box it fills.
-+ */
 +export const clampImageZoomScale = (scale: number, fitScale: number): number => (
 +    Math.min(Math.max(IMAGE_ZOOM_MAX_SCALE, fitScale), Math.max(fitScale, scale))
 +);
 +
-+/**
-+ * The zoom after moving from `from` to `nextScale`, with the image point under
-+ * `point` staying there. `center` is the middle of the image on screen and
-+ * `fitScale` the scale fit draws it at.
-+ */
 +export const zoomImageAt = (
 +    from: ImageZoom,
 +    nextScale: number,
@@ -913,16 +993,6 @@ index 000000000..bb422390a
 +    };
 +};
 +
-+/**
-+ * Keeps a zoomed picture inside the part of the viewer it may use: a picture
-+ * drawn larger than that part covers it, a smaller one stays inside it.
-+ * `drawnScale` is how much bigger than its box the picture is drawn, so at or
-+ * below 1 there is nothing to pan and any offset a pinch left behind is
-+ * dropped. `centerOffset` is the image's middle measured from the viewer's
-+ * middle. `insets` keeps a picture clear of the controls drawn over the
-+ * viewer, so panning can bring its top edge under them instead of leaving it
-+ * hidden behind them.
-+ */
 +export const clampImageZoomOffset = (
 +    zoom: ImageZoom,
 +    drawnScale: number,
@@ -941,9 +1011,6 @@ index 000000000..bb422390a
 +        insetStart: number,
 +        insetEnd: number,
 +    ): number => {
-+        // One edge of the picture on the usable area's start, the other on its
-+        // end; which one bounds a pan follows from whether the picture is
-+        // larger than the area or smaller.
 +        const startEdge = insetStart + scaledLength / 2 - viewportLength / 2 - center;
 +        const endEdge = viewportLength - insetEnd - scaledLength / 2 - viewportLength / 2 - center;
 +        return Math.min(Math.max(startEdge, endEdge), Math.max(Math.min(startEdge, endEdge), offset));
@@ -956,7 +1023,7 @@ index 000000000..bb422390a
 +    };
 +};
 diff --git a/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md b/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md
-index a53a2f0e1..e7092f0c2 100644
+index 7daf66d92..a74588007 100644
 --- a/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md
 +++ b/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md
 @@ -836,7 +836,24 @@ native, unusable-patch and long-diagnostic cases.
@@ -985,11 +1052,45 @@ index a53a2f0e1..e7092f0c2 100644
    saves an image's own file: each gallery item may carry `load`, which for a
    message's local image reads the whole file through its grant with
    `runtimeFetch` (`loadMessageImageBlob`), never by fetching the asset URL;
+diff --git a/packages/ui/src/components/ui/dialog.tsx b/packages/ui/src/components/ui/dialog.tsx
+index 95b6dc25d..dfbec1290 100644
+--- a/packages/ui/src/components/ui/dialog.tsx
++++ b/packages/ui/src/components/ui/dialog.tsx
+@@ -6,10 +6,9 @@ import { useI18n } from '@/lib/i18n'
+ import { Icon } from "@/components/icon/Icon";
+ import { PopupOverlayScrollbar } from "@/components/ui/AttachedOverlayScrollbar";
+ import { DockedPanelSurfaceContext } from "@/hooks/usePageColors";
++import { useDialogOpenClass } from "@/hooks/useDialogOpenClass";
+ import { useDeviceInfo, useTabletLayout } from "@/lib/device";
+ 
+-let openDialogCount = 0;
+-
+ type AsChildProps = { asChild?: boolean };
+ type AsChildRenderProps = {
+   render?: React.ReactElement;
+@@ -48,16 +47,7 @@ const DialogOverlay = React.forwardRef<
+   HTMLDivElement,
+   React.ComponentPropsWithoutRef<typeof BaseDialog.Backdrop>
+ >(({ className, ...props }, ref) => {
+-  React.useEffect(() => {
+-    openDialogCount += 1;
+-    document.documentElement.classList.add('oc-dialog-open');
+-    return () => {
+-      openDialogCount = Math.max(0, openDialogCount - 1);
+-      if (openDialogCount === 0) {
+-        document.documentElement.classList.remove('oc-dialog-open');
+-      }
+-    };
+-  }, []);
++  useDialogOpenClass(true);
+ 
+   return (
+     <BaseDialog.Backdrop
 diff --git a/packages/ui/src/components/views/files/DOCUMENTATION.md b/packages/ui/src/components/views/files/DOCUMENTATION.md
-index 2a169400b..27e347eec 100644
+index 2a169400b..455b1f8b2 100644
 --- a/packages/ui/src/components/views/files/DOCUMENTATION.md
 +++ b/packages/ui/src/components/views/files/DOCUMENTATION.md
-@@ -248,13 +248,16 @@ folders.
+@@ -248,13 +248,20 @@ folders.
  ## Artifact previews
  
  `previews/` holds what the viewer shows instead of text: `ImageArtifact`
@@ -1001,18 +1102,22 @@ index 2a169400b..27e347eec 100644
 -`imageZoom.ts` holds the scale math; round arrows fixed to the viewer's
 -edges, and the arrow keys while the image is at fit, show the previous and
 -next image of the same folder, see below),
-+the pointer; zooming out stops at fit; a zoomed image larger than the viewer
++the pointer; zooming out stops at fit and a zoom that reaches fit is fit
++again, also when the pane grows until fit passes the kept zoom, with the chip pressed and the arrow keys back, and a − or + with no step left in
++its direction leaves the scale where it is, so a huge picture whose fit sits
++below 10% is never stepped back up by −; a zoomed image larger than the viewer
 +pans by mouse drag;
 +`imageZoom.ts` holds the scale math; the −, percentage, + and Fit cluster is
 +`ImageZoomControls`, which the chat's image viewer renders too, converting its
-+fit-relative scale into the picture's own pixels; round arrows fixed to the
++fit-relative scale into the picture's own pixels; the steps disable until the
++natural size is known, and Fit never disables; round arrows fixed to the
 +viewer's edges, and the arrow keys while the image is at fit, show the previous
 +and next image of the same folder, see below),
  `PdfArtifact` (a frame where the runtime has a PDF viewer; elsewhere pages
  drawn by pdf.js, see below), `MediaArtifact` (native audio/video
  element, duration and dimensions once metadata loads, a stated failure when
 diff --git a/packages/ui/src/components/views/files/previews/ImageArtifact.tsx b/packages/ui/src/components/views/files/previews/ImageArtifact.tsx
-index 843ff3381..2aab54473 100644
+index 843ff3381..b15004603 100644
 --- a/packages/ui/src/components/views/files/previews/ImageArtifact.tsx
 +++ b/packages/ui/src/components/views/files/previews/ImageArtifact.tsx
 @@ -12,6 +12,7 @@ import { useI18n } from '@/lib/i18n';
@@ -1023,7 +1128,36 @@ index 843ff3381..2aab54473 100644
  import {
    IMAGE_VIEWPORT_PADDING,
    clampImageScale,
-@@ -295,51 +296,15 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
+@@ -99,6 +100,7 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
+   }, []);
+ 
+   const fitScale = natural && viewport ? fitImageScale(natural, viewport) : 1;
++  if (scale !== null && natural && viewport && scale <= fitScale) setScale(null);
+   const shownScale = scale ?? fitScale;
+   const canPan = scale !== null && natural !== null && viewport !== null && (
+     natural.width * scale + IMAGE_VIEWPORT_PADDING * 2 > viewport.width
+@@ -108,6 +110,11 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
+   const zoomTo = (nextScale: number, clientX: number, clientY: number) => {
+     const image = imageRef.current;
+     if (!image || !natural) return;
++    const clamped = clampImageScale(nextScale, fitScale);
++    if (clamped <= fitScale) {
++      setScale(null);
++      return;
++    }
+     const rect = image.getBoundingClientRect();
+     const rendered = image.clientWidth / natural.width;
+     if (rendered <= 0) return;
+@@ -117,7 +124,7 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
+       clientX,
+       clientY,
+     };
+-    flushSync(() => setScale(clampImageScale(nextScale, fitScale)));
++    flushSync(() => setScale(clamped));
+   };
+ 
+   const zoomAtCenter = (nextScale: number) => {
+@@ -295,51 +302,15 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
          items={[formatArtifactDimensions(natural), formatArtifactSize(sizeBytes)]}
          actions={(
            <>
@@ -1086,10 +1220,10 @@ index 843ff3381..2aab54473 100644
          )}
 diff --git a/packages/ui/src/components/views/files/previews/ImageZoomControls.tsx b/packages/ui/src/components/views/files/previews/ImageZoomControls.tsx
 new file mode 100644
-index 000000000..3cd1f59cc
+index 000000000..844664749
 --- /dev/null
 +++ b/packages/ui/src/components/views/files/previews/ImageZoomControls.tsx
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,67 @@
 +import React from 'react';
 +
 +import { Icon } from '@/components/icon/Icon';
@@ -1097,22 +1231,12 @@ index 000000000..3cd1f59cc
 +import { ButtonTooltip } from '@/components/ui/action-toolbar';
 +import { useI18n } from '@/lib/i18n';
 +
-+/**
-+ * The − / percentage / + / Fit cluster above an image: the files preview's
-+ * zoom bar, shared with the chat's image viewer so both read and step the same
-+ * way. Callers keep their own zoom model and pass the percentage the picture is
-+ * drawn at, 100% being one image pixel per screen pixel.
-+ */
 +export const ImageZoomControls: React.FC<{
-+  /** What the picture is drawn at now, in percent of its own size. */
 +  percent: number;
-+  /** Fit is what the viewer shows now, so the chip reads as pressed. */
 +  atFit: boolean;
-+  /** The picture's real size is not known yet, so there is nothing to step. */
 +  disabled?: boolean;
 +  onZoomOut: () => void;
 +  onZoomIn: () => void;
-+  /** Draw the picture one pixel per screen pixel. */
 +  onActualSize: () => void;
 +  onFit: () => void;
 +}> = ({ percent, atFit, disabled = false, onZoomOut, onZoomIn, onActualSize, onFit }) => {
@@ -1153,7 +1277,6 @@ index 000000000..3cd1f59cc
 +          <Icon name="add" className="size-3.5" />
 +        </Button>
 +      </ButtonTooltip>
-+      {/* Fit works at any scale, so unlike the steps it never disables. */}
 +      <ButtonTooltip side="bottom" label={t('filesView.artifact.image.fitTitle')}>
 +        <Button
 +          variant="chip"
@@ -1206,7 +1329,7 @@ index 0780a30d1..78768f380 100644
  
  describe('wheelZoomFactor', () => {
 diff --git a/packages/ui/src/components/views/files/previews/imageZoom.ts b/packages/ui/src/components/views/files/previews/imageZoom.ts
-index 869bee1cc..1bc2f015f 100644
+index 869bee1cc..cef492192 100644
 --- a/packages/ui/src/components/views/files/previews/imageZoom.ts
 +++ b/packages/ui/src/components/views/files/previews/imageZoom.ts
 @@ -1,6 +1,5 @@
@@ -1216,21 +1339,14 @@ index 869bee1cc..1bc2f015f 100644
  const MAX_ZOOM_SCALE = 16;
  const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16];
  const WHEEL_LINE_PIXELS = 16;
-@@ -15,15 +14,21 @@ export const fitImageScale = (natural: Size, viewport: Size): number => {
-   return Math.min(1, width / natural.width, height / natural.height);
+@@ -16,14 +15,14 @@ export const fitImageScale = (natural: Size, viewport: Size): number => {
  };
  
-+/** Keeps a zoom inside its range. Fit is the floor: below it the picture only shrinks inside the box fit already fills. */
  export const clampImageScale = (scale: number, fitScale: number): number => (
 -  Math.min(MAX_ZOOM_SCALE, Math.max(Math.min(MIN_ZOOM_SCALE, fitScale), scale))
 +  Math.min(Math.max(MAX_ZOOM_SCALE, fitScale), Math.max(fitScale, scale))
  );
  
-+/**
-+ * The next preset level from the current scale, the way the − and + buttons
-+ * step. A scale with no rung in that direction stays put, so a picture whose
-+ * fit already sits below the smallest rung is not stepped back up by −.
-+ */
  export const stepImageScale = (scale: number, direction: 1 | -1): number => {
    if (direction === 1) {
 -    return ZOOM_STEPS.find((step) => step > scale * 1.001) ?? MAX_ZOOM_SCALE;
@@ -1241,3 +1357,604 @@ index 869bee1cc..1bc2f015f 100644
  };
  
  export const wheelZoomFactor = (deltaY: number, deltaMode: number): number => {
+diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
+index ea78cdc70..35114fa95 100644
+--- a/packages/ui/src/hooks/DOCUMENTATION.md
++++ b/packages/ui/src/hooks/DOCUMENTATION.md
+@@ -127,6 +127,14 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
+ - Push visibility on the native app follows `App.appStateChange`. Web visibility signals are unreliable in a WKWebView, where `hasFocus()` can report false while the app is active, which leaked push notifications.
+ - iOS grants `navigator.wakeLock` only inside a tap, so the native app uses its own idle-timer plugin. Android drops the wake lock when the app leaves the screen, so it is requested again on visibility.
+ - In-flight archive retries stay quiet and never open a trust prompt from a background pass.
++- `useDialogOpenClass` marks the root with `oc-dialog-open` while a modal layer is open, counted across layers; the shared dialog and the chat's image viewer use it so the desktop title bar's drag region stops taking their clicks.
++- `useSystemBarsHidden` hides the phone's system bars while its flag holds and shows them again when the flag drops or the caller unmounts, so a viewer that closes with its controls hidden never leaves the app without its bars.
++
++### Preview overlays and the image viewer
++
++- `usePreviewOverlay.ts` holds the mount and fade state and the window size the chat's image and Mermaid previews share.
++- `useImagePreviewGallery` owns which picture the chat's image viewer shows. It rebuilds the gallery from the popup, resets the index when the viewer opens or the popup points at another picture, and moves to the previous or next picture on the arrow keys, which follow the UI direction. The selected picture depends on the popup and on a key listener, so it lives here and `ImagePreviewDialog` stays free of effects.
++- `useImageViewerZoom` attaches its wheel, touch and Safari gesture listeners natively with `passive: false` on the whole overlay, so a pinch that starts on the margin still zooms. They bind once per opening and per gallery picture and read the current zoom functions through a ref: a resize or a system bar hiding mid-gesture changes those functions, and rebinding would drop the pinch or pan in progress. A new picture rebinds on purpose, dropping the gesture baseline and the pending tap, so a pinch begun on one picture never zooms the next with the old picture's scale. React's wheel and touch listeners are passive and could not stop the page from zooming or scrolling instead of the picture. The behaviour it implements is described in `components/chat/message/DOCUMENTATION.md`.
+ 
+ ## Decisions
+ 
+diff --git a/packages/ui/src/hooks/useDialogOpenClass.ts b/packages/ui/src/hooks/useDialogOpenClass.ts
+new file mode 100644
+index 000000000..4ae4e9967
+--- /dev/null
++++ b/packages/ui/src/hooks/useDialogOpenClass.ts
+@@ -0,0 +1,17 @@
++import React from 'react';
++
++let openDialogCount = 0;
++
++export const useDialogOpenClass = (active: boolean) => {
++    React.useEffect(() => {
++        if (!active) return;
++        openDialogCount += 1;
++        document.documentElement.classList.add('oc-dialog-open');
++        return () => {
++            openDialogCount = Math.max(0, openDialogCount - 1);
++            if (openDialogCount === 0) {
++                document.documentElement.classList.remove('oc-dialog-open');
++            }
++        };
++    }, [active]);
++};
+diff --git a/packages/ui/src/hooks/useImagePreviewGallery.ts b/packages/ui/src/hooks/useImagePreviewGallery.ts
+new file mode 100644
+index 000000000..5e1b20af4
+--- /dev/null
++++ b/packages/ui/src/hooks/useImagePreviewGallery.ts
+@@ -0,0 +1,90 @@
++import React from 'react';
++
++import type { ToolPopupContent } from '@/components/chat/message/types';
++import type { LayoutDirection } from '@/lib/i18n/runtime';
++
++export type ImagePreviewGalleryItem = NonNullable<NonNullable<ToolPopupContent['image']>['gallery']>[number];
++
++type ImagePreviewSource = NonNullable<ToolPopupContent['image']>;
++
++const buildGallery = (image: ImagePreviewSource): ImagePreviewGalleryItem[] => {
++    const fromPopup = Array.isArray(image.gallery)
++        ? image.gallery.filter((item) => Boolean(item?.url))
++        : [];
++
++    if (fromPopup.length > 0) {
++        return fromPopup;
++    }
++
++    return [{
++        url: image.url,
++        mimeType: image.mimeType,
++        filename: image.filename,
++        size: image.size,
++        load: image.load,
++    }];
++};
++
++export const useImagePreviewGallery = (popup: ToolPopupContent, direction: LayoutDirection) => {
++    const image = popup.image;
++    const gallery = React.useMemo(() => (image ? buildGallery(image) : []), [image]);
++    const [currentIndex, setCurrentIndex] = React.useState(0);
++    const requestedIndex = popup.image?.index;
++    const requestedUrl = popup.image?.url;
++
++    React.useEffect(() => {
++        if (!popup.open || gallery.length === 0) {
++            return;
++        }
++
++        if (requestedIndex !== undefined && requestedIndex >= 0 && requestedIndex < gallery.length) {
++            setCurrentIndex(requestedIndex);
++            return;
++        }
++
++        const matchingIndex = requestedUrl
++            ? gallery.findIndex((item) => item.url === requestedUrl)
++            : -1;
++        setCurrentIndex(matchingIndex >= 0 ? matchingIndex : 0);
++    }, [gallery, popup.open, requestedIndex, requestedUrl]);
++
++    const hasMultipleImages = gallery.length > 1;
++
++    const showPrevious = React.useCallback(() => {
++        if (!hasMultipleImages) return;
++        setCurrentIndex((prev) => (prev - 1 + gallery.length) % gallery.length);
++    }, [gallery.length, hasMultipleImages]);
++
++    const showNext = React.useCallback(() => {
++        if (!hasMultipleImages) return;
++        setCurrentIndex((prev) => (prev + 1) % gallery.length);
++    }, [gallery.length, hasMultipleImages]);
++
++    React.useEffect(() => {
++        if (!popup.open) {
++            return;
++        }
++
++        const onKeyDown = (event: KeyboardEvent) => {
++            const previousKey = direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
++            const nextKey = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
++            if (event.key === previousKey && hasMultipleImages) {
++                event.preventDefault();
++                showPrevious();
++                return;
++            }
++
++            if (event.key === nextKey && hasMultipleImages) {
++                event.preventDefault();
++                showNext();
++            }
++        };
++
++        window.addEventListener('keydown', onKeyDown);
++        return () => {
++            window.removeEventListener('keydown', onKeyDown);
++        };
++    }, [direction, hasMultipleImages, popup.open, showNext, showPrevious]);
++
++    return { gallery, currentIndex, hasMultipleImages, showPrevious, showNext };
++};
+diff --git a/packages/ui/src/hooks/useImageViewerZoom.ts b/packages/ui/src/hooks/useImageViewerZoom.ts
+new file mode 100644
+index 000000000..3f6c63b00
+--- /dev/null
++++ b/packages/ui/src/hooks/useImageViewerZoom.ts
+@@ -0,0 +1,354 @@
++import React from 'react';
++
++import {
++    clampImageZoomOffset,
++    clampImageZoomScale,
++    zoomImageAt,
++    type ImageZoom,
++    type ImageZoomPoint,
++} from '@/components/chat/message/imageViewerZoom';
++import { wheelZoomFactor } from '@/components/views/files/previews/imageZoom';
++import { afterDelay } from '@/lib/timing/afterDelay';
++
++type Size = { width: number; height: number };
++
++const DOUBLE_CLICK_ZOOM_SCALE = 2;
++const TAP_TOGGLE_DELAY_MS = 280;
++const TAP_SLOP_PX = 8;
++const DOUBLE_TAP_SLOP_PX = 32;
++const VIEWER_CONTROLS = 'button, a, [role="button"], [role="link"]';
++
++const touchDistance = (a: Touch, b: Touch): number => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
++
++const touchMidpoint = (a: Touch, b: Touch): ImageZoomPoint => ({
++    x: (a.clientX + b.clientX) / 2,
++    y: (a.clientY + b.clientY) / 2,
++});
++
++const startsOnControl = (target: EventTarget | null): boolean => (
++    target instanceof Element && Boolean(target.closest(VIEWER_CONTROLS))
++);
++
++const elementCenter = (element: Element): ImageZoomPoint => {
++    const rect = element.getBoundingClientRect();
++    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
++};
++
++interface ImageViewerZoomOptions {
++    open: boolean;
++    rendered: boolean;
++    ready: boolean;
++    imageUrl: string | undefined;
++    fitScale: number;
++    displaySize: Size;
++    viewport: Size;
++}
++
++export const useImageViewerZoom = ({ open, rendered, ready, imageUrl, fitScale, displaySize, viewport }: ImageViewerZoomOptions) => {
++    const [zoom, setZoom] = React.useState<ImageZoom | null>(null);
++    const [chromeVisible, setChromeVisible] = React.useState(true);
++    const [dragging, setDragging] = React.useState(false);
++    const [shownFor, setShownFor] = React.useState({ open, imageUrl });
++    if (shownFor.open !== open || shownFor.imageUrl !== imageUrl) {
++        setShownFor({ open, imageUrl });
++        setZoom(null);
++        if (open && !shownFor.open) setChromeVisible(true);
++    }
++
++    const zoomRef = React.useRef(zoom);
++    const chromeVisibleRef = React.useRef(chromeVisible);
++    const overlayRef = React.useRef<HTMLDivElement | null>(null);
++    const frameRef = React.useRef<HTMLDivElement | null>(null);
++    const headerRef = React.useRef<HTMLDivElement | null>(null);
++    const dragRef = React.useRef<{ pointerId: number; x: number; y: number } | null>(null);
++    const tapRef = React.useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
++    const pendingTapRef = React.useRef<{ x: number; y: number; cancel: () => void } | null>(null);
++
++    React.useLayoutEffect(() => {
++        zoomRef.current = zoom;
++        chromeVisibleRef.current = chromeVisible;
++    }, [chromeVisible, zoom]);
++
++    const cancelTapToggle = React.useCallback(() => {
++        pendingTapRef.current?.cancel();
++        pendingTapRef.current = null;
++    }, []);
++
++    const currentZoom = React.useCallback((): ImageZoom => (
++        zoomRef.current ?? { scale: fitScale, x: 0, y: 0 }
++    ), [fitScale]);
++
++    const showFit = React.useCallback(() => {
++        zoomRef.current = null;
++        setZoom(null);
++    }, []);
++
++    const applyZoom = React.useCallback((next: ImageZoom) => {
++        const element = frameRef.current;
++        if (!element || !ready) return;
++        const scale = clampImageZoomScale(next.scale, fitScale);
++        if (scale <= fitScale) {
++            showFit();
++            return;
++        }
++        const center = elementCenter(element);
++        const header = chromeVisibleRef.current ? headerRef.current : null;
++        const topInset = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
++        const clamped = clampImageZoomOffset(
++            { ...next, scale },
++            scale / fitScale,
++            displaySize,
++            viewport,
++            { x: center.x - viewport.width / 2, y: center.y - viewport.height / 2 },
++            { top: topInset, bottom: 0 },
++        );
++        zoomRef.current = clamped;
++        setZoom(clamped);
++    }, [displaySize, fitScale, ready, showFit, viewport]);
++
++    const zoomToCenter = React.useCallback((nextScale: number) => {
++        const element = frameRef.current;
++        if (!element) return;
++        const middle = elementCenter(element);
++        applyZoom(zoomImageAt(currentZoom(), nextScale, middle, middle, fitScale));
++    }, [applyZoom, currentZoom, fitScale]);
++
++    React.useEffect(() => {
++        if (zoomRef.current) applyZoom(zoomRef.current);
++    }, [applyZoom, chromeVisible]);
++
++    React.useEffect(() => {
++        const header = headerRef.current;
++        if (!header || !open || !rendered) return;
++        const observer = new ResizeObserver(() => {
++            if (zoomRef.current) applyZoom(zoomRef.current);
++        });
++        observer.observe(header);
++        return () => observer.disconnect();
++    }, [applyZoom, open, rendered]);
++
++    const latestRef = React.useRef({ applyZoom, currentZoom, fitScale, showFit, cancelTapToggle });
++    React.useLayoutEffect(() => {
++        latestRef.current = { applyZoom, currentZoom, fitScale, showFit, cancelTapToggle };
++    }, [applyZoom, cancelTapToggle, currentZoom, fitScale, showFit]);
++
++    React.useEffect(() => {
++        const overlay = overlayRef.current;
++        const frame = frameRef.current;
++        if (!overlay || !frame || !open || !rendered) return;
++        const latest = () => latestRef.current;
++
++        let touchCount = 0;
++        let pinch: { distance: number; zoom: ImageZoom; point: ImageZoomPoint } | null = null;
++        let touchPan: { x: number; y: number } | null = null;
++        let gestureBase: ImageZoom | null = null;
++
++        const forgetTap = () => {
++            latest().cancelTapToggle();
++            tapRef.current = null;
++        };
++        const startPinch = (first: Touch, second: Touch) => {
++            pinch = {
++                distance: touchDistance(first, second),
++                zoom: latest().currentZoom(),
++                point: touchMidpoint(first, second),
++            };
++        };
++        const panStart = (event: TouchEvent) => (
++            event.touches.length === 1 && !startsOnControl(event.target)
++                ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
++                : null
++        );
++
++        const onWheel = (event: WheelEvent) => {
++            if (!event.ctrlKey && !event.metaKey) return;
++            event.preventDefault();
++            forgetTap();
++            const current = latest().currentZoom();
++            latest().applyZoom(zoomImageAt(
++                current,
++                current.scale * wheelZoomFactor(event.deltaY, event.deltaMode),
++                { x: event.clientX, y: event.clientY },
++                elementCenter(frame),
++                latest().fitScale,
++            ));
++        };
++        const onTouchStart = (event: TouchEvent) => {
++            touchCount = event.touches.length;
++            if (event.touches.length !== 1) forgetTap();
++            if (event.touches.length === 2) {
++                startPinch(event.touches[0], event.touches[1]);
++                touchPan = null;
++                return;
++            }
++            pinch = null;
++            touchPan = panStart(event);
++        };
++        const onTouchMove = (event: TouchEvent) => {
++            if (!pinch && event.touches.length === 2) {
++                forgetTap();
++                startPinch(event.touches[0], event.touches[1]);
++            }
++            if (pinch && event.touches.length === 2 && pinch.distance > 0) {
++                event.preventDefault();
++                const [first, second] = [event.touches[0], event.touches[1]];
++                const point = touchMidpoint(first, second);
++                const anchored = zoomImageAt(
++                    pinch.zoom,
++                    pinch.zoom.scale * (touchDistance(first, second) / pinch.distance),
++                    pinch.point,
++                    elementCenter(frame),
++                    latest().fitScale,
++                );
++                latest().applyZoom({
++                    ...anchored,
++                    x: anchored.x + point.x - pinch.point.x,
++                    y: anchored.y + point.y - pinch.point.y,
++                });
++                return;
++            }
++            const shown = latest().currentZoom();
++            if (touchPan && event.touches.length === 1 && shown.scale > latest().fitScale) {
++                event.preventDefault();
++                const touch = event.touches[0];
++                latest().applyZoom({
++                    ...shown,
++                    x: shown.x + touch.clientX - touchPan.x,
++                    y: shown.y + touch.clientY - touchPan.y,
++                });
++                touchPan = { x: touch.clientX, y: touch.clientY };
++            }
++        };
++        const onTouchEnd = (event: TouchEvent) => {
++            touchCount = event.touches.length;
++            if (event.touches.length < 2) pinch = null;
++            touchPan = panStart(event);
++        };
++        const onGestureStart = (event: GestureEvent) => {
++            event.preventDefault();
++            gestureBase = touchCount > 0 ? null : latest().currentZoom();
++        };
++        const onGestureChange = (event: GestureEvent) => {
++            event.preventDefault();
++            if (!gestureBase) return;
++            latest().applyZoom(zoomImageAt(
++                gestureBase,
++                gestureBase.scale * event.scale,
++                { x: event.clientX, y: event.clientY },
++                elementCenter(frame),
++                latest().fitScale,
++            ));
++        };
++        const onGestureEnd = (event: GestureEvent) => {
++            event.preventDefault();
++            gestureBase = null;
++        };
++
++        overlay.addEventListener('wheel', onWheel, { passive: false });
++        overlay.addEventListener('touchstart', onTouchStart, { passive: true });
++        overlay.addEventListener('touchmove', onTouchMove, { passive: false });
++        overlay.addEventListener('touchend', onTouchEnd, { passive: true });
++        overlay.addEventListener('touchcancel', onTouchEnd, { passive: true });
++        overlay.addEventListener('gesturestart', onGestureStart);
++        overlay.addEventListener('gesturechange', onGestureChange);
++        overlay.addEventListener('gestureend', onGestureEnd);
++        return () => {
++            overlay.removeEventListener('wheel', onWheel);
++            overlay.removeEventListener('touchstart', onTouchStart);
++            overlay.removeEventListener('touchmove', onTouchMove);
++            overlay.removeEventListener('touchend', onTouchEnd);
++            overlay.removeEventListener('touchcancel', onTouchEnd);
++            overlay.removeEventListener('gesturestart', onGestureStart);
++            overlay.removeEventListener('gesturechange', onGestureChange);
++            overlay.removeEventListener('gestureend', onGestureEnd);
++            forgetTap();
++        };
++    }, [open, rendered, imageUrl]);
++
++    const toggleZoomAt = (point: ImageZoomPoint) => {
++        const frame = frameRef.current;
++        if (!frame) return;
++        const current = currentZoom();
++        if (current.scale > fitScale) {
++            showFit();
++            return;
++        }
++        applyZoom(zoomImageAt(current, current.scale * DOUBLE_CLICK_ZOOM_SCALE, point, elementCenter(frame), fitScale));
++    };
++
++    const recognizeTap = (point: ImageZoomPoint) => {
++        const pending = pendingTapRef.current;
++        cancelTapToggle();
++        if (pending && Math.hypot(point.x - pending.x, point.y - pending.y) <= DOUBLE_TAP_SLOP_PX) {
++            toggleZoomAt(point);
++            return;
++        }
++        if (pending) setChromeVisible((visible) => !visible);
++        pendingTapRef.current = {
++            ...point,
++            cancel: afterDelay(TAP_TOGGLE_DELAY_MS, () => {
++                pendingTapRef.current = null;
++                setChromeVisible((visible) => !visible);
++            }),
++        };
++    };
++
++    const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
++        if (event.button !== 0 || startsOnControl(event.target)) return;
++        tapRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
++        if (event.pointerType !== 'mouse' || currentZoom().scale <= fitScale) return;
++        event.preventDefault();
++        event.currentTarget.setPointerCapture(event.pointerId);
++        dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
++        setDragging(true);
++    };
++
++    const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
++        const tap = tapRef.current;
++        if (tap && tap.pointerId === event.pointerId && !tap.moved
++            && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > TAP_SLOP_PX) {
++            tap.moved = true;
++        }
++        const drag = dragRef.current;
++        if (!drag || drag.pointerId !== event.pointerId) return;
++        const shown = currentZoom();
++        applyZoom({
++            ...shown,
++            x: shown.x + event.clientX - drag.x,
++            y: shown.y + event.clientY - drag.y,
++        });
++        dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
++    };
++
++    const onPointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
++        const tap = tapRef.current;
++        if (tap && tap.pointerId === event.pointerId) {
++            tapRef.current = null;
++            if (event.type === 'pointerup' && !tap.moved) recognizeTap({ x: event.clientX, y: event.clientY });
++        }
++        if (dragRef.current?.pointerId !== event.pointerId) return;
++        dragRef.current = null;
++        setDragging(false);
++    };
++
++    const shownZoom = zoom ?? { scale: fitScale, x: 0, y: 0 };
++
++    return {
++        overlayRef,
++        frameRef,
++        headerRef,
++        zoom,
++        shownZoom,
++        drawnScale: shownZoom.scale / fitScale,
++        chromeVisible,
++        dragging,
++        zoomToCenter,
++        showFit,
++        framePointerHandlers: {
++            onPointerDown,
++            onPointerMove,
++            onPointerUp: onPointerEnd,
++            onPointerCancel: onPointerEnd,
++        },
++    };
++};
+diff --git a/packages/ui/src/hooks/usePreviewOverlay.ts b/packages/ui/src/hooks/usePreviewOverlay.ts
+new file mode 100644
+index 000000000..3c7adf824
+--- /dev/null
++++ b/packages/ui/src/hooks/usePreviewOverlay.ts
+@@ -0,0 +1,80 @@
++import React from 'react';
++
++const PREVIEW_ANIMATION_MS = 150;
++
++type ViewportSize = { width: number; height: number };
++
++const getWindowViewport = (): ViewportSize => ({
++    width: typeof window !== 'undefined' ? window.innerWidth : 0,
++    height: typeof window !== 'undefined' ? window.innerHeight : 0,
++});
++
++export const usePreviewOverlayState = (open: boolean) => {
++    const [isRendered, setIsRendered] = React.useState(open);
++    const [isVisible, setIsVisible] = React.useState(open);
++    const [isTransitioning, setIsTransitioning] = React.useState(false);
++
++    React.useEffect(() => {
++        if (open) {
++            setIsRendered(true);
++            setIsTransitioning(true);
++            if (typeof window === 'undefined') {
++                setIsVisible(true);
++                return;
++            }
++
++            const raf = window.requestAnimationFrame(() => {
++                setIsVisible(true);
++            });
++
++            const doneId = window.setTimeout(() => {
++                setIsTransitioning(false);
++            }, PREVIEW_ANIMATION_MS);
++
++            return () => {
++                window.cancelAnimationFrame(raf);
++                window.clearTimeout(doneId);
++            };
++        }
++
++        setIsVisible(false);
++        setIsTransitioning(true);
++        if (typeof window === 'undefined') {
++            setIsRendered(false);
++            return;
++        }
++
++        const timeoutId = window.setTimeout(() => {
++            setIsRendered(false);
++            setIsTransitioning(false);
++        }, PREVIEW_ANIMATION_MS);
++
++        return () => {
++            window.clearTimeout(timeoutId);
++        };
++    }, [open]);
++
++    return { isRendered, isVisible, isTransitioning };
++};
++
++export const usePreviewViewport = (open: boolean) => {
++    const [viewport, setViewport] = React.useState<ViewportSize>(getWindowViewport);
++
++    React.useEffect(() => {
++        if (!open || typeof window === 'undefined') {
++            return;
++        }
++
++        const onResize = () => {
++            setViewport(getWindowViewport());
++        };
++
++        onResize();
++        window.addEventListener('resize', onResize);
++        return () => {
++            window.removeEventListener('resize', onResize);
++        };
++    }, [open]);
++
++    return viewport;
++};
+diff --git a/packages/ui/src/hooks/useSystemBarsHidden.ts b/packages/ui/src/hooks/useSystemBarsHidden.ts
+new file mode 100644
+index 000000000..7e641542f
+--- /dev/null
++++ b/packages/ui/src/hooks/useSystemBarsHidden.ts
+@@ -0,0 +1,11 @@
++import React from 'react';
++
++import { setNativeSystemBarsHidden } from '@/apps/mobileNativeChrome';
++
++export const useSystemBarsHidden = (hidden: boolean): void => {
++    React.useEffect(() => {
++        if (!hidden) return;
++        setNativeSystemBarsHidden(true);
++        return () => setNativeSystemBarsHidden(false);
++    }, [hidden]);
++};
