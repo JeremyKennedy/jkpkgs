@@ -1,30 +1,91 @@
-diff --git a/packages/ui/src/components/dictation/ComposerDictation.test.tsx b/packages/ui/src/components/dictation/ComposerDictation.test.tsx
-index 4ca6bc41e..03157e70b 100644
---- a/packages/ui/src/components/dictation/ComposerDictation.test.tsx
-+++ b/packages/ui/src/components/dictation/ComposerDictation.test.tsx
-@@ -10,6 +10,8 @@ const completions: Array<() => void> = [];
- let nextEngine = 0;
+diff --git a/packages/ui/src/components/chat/composer/DOCUMENTATION.md b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
+index 9d4557e9e..4c2ab0777 100644
+--- a/packages/ui/src/components/chat/composer/DOCUMENTATION.md
++++ b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
+@@ -2504,7 +2504,10 @@ callbacks target the comment draft (insert-and-send attaches; it never sends).
+ While it is mounted, the composer's wrapper-level dictation engine is not:
+ the comment engine takes the form's addressed dictation events, and a
+ transcript meant for one editor must not reach the other. A
+-recording in flight when comment mode opens is discarded by that swap.
++recording in flight when comment mode opens is discarded by that swap. The
++dictation overlay covers only the input row, one line tall for an empty
++comment, so the row takes a minimum height while dictation is active; without
++it the overlay's footer fills the row and hides the status and failure reason.
  
- mock.module('@/hooks/useDictation', () => ({
-+    // An empty transcript is discard-only; the real helper lives with the hook.
-+    canRetryDictationFailure: (errorReason: string | null) => errorReason !== 'empty_recording' && errorReason !== 'no_speech',
-     useDictation: (options: UseDictationOptions) => {
-         const [id] = React.useState(() => nextEngine++);
-         const [status, setStatus] = React.useState<DictationStatus>('idle');
+ The comment editor reuses `ComposerEditor` with `dataChatInput="comment"` so
+ the `data-chat-input="true"` helpers (`focusChatInput`, shortcut guards) keep
+diff --git a/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx b/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx
+index 6b972c0a3..e38706341 100644
+--- a/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx
++++ b/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx
+@@ -76,6 +76,12 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }:
+         editorRef.current?.focus();
+     }, []);
+     const caretCoords = React.useCallback((position: number) => editorRef.current?.caretCoords(position) ?? null, []);
++    const [dictating, setDictating] = React.useState(false);
++    const { onDictationActiveChange } = handlers;
++    const handleDictationActiveChange = React.useCallback((active: boolean) => {
++        setDictating(active);
++        onDictationActiveChange(active);
++    }, [onDictationActiveChange]);
+     const fieldPicker = useCommentFieldPicker({ text: draft.text, getCaret, replaceRange, caretCoords });
+ 
+     const handleKeyDown = (event: KeyboardEvent): boolean => {
+@@ -126,7 +132,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }:
+                     <Icon name="close" className={cn(ICON_SIZE_CLASS, 'text-current')} />
+                 </Button>
+             </div>
+-            <div className="relative flex items-end gap-1 pb-1 ps-1 pe-1.5">
++            <div className={cn('relative flex items-end gap-1 pb-1 ps-1 pe-1.5', dictating && 'min-h-28')}>
+                 {fieldPicker.picker}
+                 <ComposerEditor
+                     ref={editorRef}
+@@ -163,7 +169,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }:
+                         sendIconSizeClass={SEND_ICON_SIZE_CLASS}
+                         onInsert={handlers.onDictationInsert}
+                         onInsertAndSend={handlers.onDictationInsertAndSend}
+-                        onActiveChange={handlers.onDictationActiveChange}
++                        onActiveChange={handleDictationActiveChange}
+                     />
+                 </div>
+                 <Button
 diff --git a/packages/ui/src/components/dictation/ComposerDictation.tsx b/packages/ui/src/components/dictation/ComposerDictation.tsx
-index c0b041185..d06a2dff1 100644
+index c0b041185..fa50c4fd3 100644
 --- a/packages/ui/src/components/dictation/ComposerDictation.tsx
 +++ b/packages/ui/src/components/dictation/ComposerDictation.tsx
-@@ -5,7 +5,7 @@ import { useI18n } from '@/lib/i18n';
- import { useThemeSystem } from '@/contexts/useThemeSystem';
+@@ -6,6 +6,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
  import { cn } from '@/lib/utils';
  import { runtimeFetch } from '@/lib/runtime-fetch';
--import { useDictation } from '@/hooks/useDictation';
-+import { canRetryDictationFailure, useDictation } from '@/hooks/useDictation';
+ import { useDictation } from '@/hooks/useDictation';
++import { canRetryDictationFailure, dictationErrorText } from '@/lib/dictation/dictationFailure';
  import { useWaitingBlink } from '@/hooks/useDurationTicker';
  import { DictationWaveform } from '@/components/dictation/DictationWaveform';
  import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
-@@ -506,16 +506,21 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
+@@ -150,6 +151,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
+ 
+     const shown = supported && (dictationEnabled || status !== 'idle');
+     const isModelDownloading = status === 'recording' && errorReason === 'model_download_in_progress';
++    const errorText = dictationErrorText(t, error, errorReason);
+     const downloadPercent = useModelDownloadProgress(isModelDownloading);
+ 
+     const statusRef = React.useRef(status);
+@@ -415,12 +417,12 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
+                             )}
+                             {status === 'failed' ? (
+                                 <p className="typography-meta mt-1" style={{ color: currentTheme.colors.status.error }}>
+-                                    {error || t('chat.dictation.failed')}
++                                    {errorText || t('chat.dictation.failed')}
+                                 </p>
+                             ) : null}
+-                            {status === 'recording' && error && !isModelDownloading ? (
++                            {status === 'recording' && errorText && !isModelDownloading ? (
+                                 <p className="typography-meta mt-1" style={{ color: currentTheme.colors.status.warning }}>
+-                                    {error}
++                                    {errorText}
+                                 </p>
+                             ) : null}
+                         </div>
+@@ -506,16 +508,18 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                      >
                                          <Icon name="close" className={iconSizeClass} />
                                      </button>
@@ -38,9 +99,6 @@ index c0b041185..d06a2dff1 100644
 -                                    >
 -                                        <Icon name="refresh" className={iconSizeClass} />
 -                                    </button>
-+                                    {/* A dictation that heard nothing has no audio
-+                                        to replay; Retry there would be a no-op, so
-+                                        the failure is discard-only. */}
 +                                    {canRetryDictationFailure(errorReason) ? (
 +                                        <button
 +                                            type="button"
@@ -56,38 +114,121 @@ index c0b041185..d06a2dff1 100644
                                      {partialTranscript.trim() ? (
                                          <button
                                              type="button"
-diff --git a/packages/ui/src/components/ui/sonner.tsx b/packages/ui/src/components/ui/sonner.tsx
-index 9cffd1457..6f73859e1 100644
---- a/packages/ui/src/components/ui/sonner.tsx
-+++ b/packages/ui/src/components/ui/sonner.tsx
-@@ -106,9 +106,20 @@ const CORNER_CLASS_NAMES = {
- const BANNER_CLASS_NAMES = {
-   closeButton:
-     "order-last !static -me-1 flex size-9 shrink-0 !transform-none items-center justify-center self-center rounded-full !border-0 !bg-transparent p-0 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none",
-+  // Rows start at the top: the title's first line is padded to the close
-+  // target's height (size-9), and the icon fills that same band, so the two
-+  // share a centre whether the title wraps or not. The close and action
-+  // buttons centre on the whole toast. A toast with two actions wraps: the
-+  // message keeps the row beside the icon and close cross, and both buttons
-+  // move to a row of their own below it (see `content`), as the corner
-+  // layout does.
-   toast:
--    "oc-surface-elevated group/toast toast flex w-[var(--width)] items-start gap-2 rounded-[var(--radius-xl)] py-2.5 ps-3.5 pe-2 text-foreground data-[expanded=false]:data-[front=false]:[&>*]:opacity-0 [&_[data-button]]:shrink-0 [&_[data-button]]:self-center",
--  content: "flex min-w-0 flex-1 flex-col",
-+    "oc-surface-elevated group/toast toast flex w-[var(--width)] flex-wrap items-start gap-2 rounded-[var(--radius-xl)] py-2.5 ps-3.5 pe-2 text-foreground data-[expanded=false]:data-[front=false]:[&>*]:opacity-0 [&_[data-button]]:shrink-0 [&_[data-button]]:self-center [&_[data-button]]:ms-auto [&_[data-cancel]+[data-button]]:ms-0 [&:has([data-cancel])_[data-close-button]]:order-1 [&:has([data-cancel])_[data-button]]:order-2 [&:has([data-cancel])_[data-button]]:flex-auto [&:has([data-cancel])_[data-button]]:justify-center",
-+  // The close target (2.25rem) and the icon (1.25rem) share this row, so a
-+  // two-action toast gives the message the row's remaining width and lets the
-+  // buttons wrap beneath it.
-+  content:
-+    "flex min-w-0 flex-1 flex-col [[data-sonner-toast]:has([data-cancel])_&]:flex-none [[data-sonner-toast]:has([data-cancel])_&]:w-[calc(100%-4.5rem)]",
-   title: "typography-ui-label font-medium text-foreground py-[calc((2.25rem-1lh)/2)]",
-   icon: "relative me-0.5 flex h-9 w-5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-5",
- }
+diff --git a/packages/ui/src/components/dictation/DOCUMENTATION.md b/packages/ui/src/components/dictation/DOCUMENTATION.md
+index 719a835a6..0b0ae4f43 100644
+--- a/packages/ui/src/components/dictation/DOCUMENTATION.md
++++ b/packages/ui/src/components/dictation/DOCUMENTATION.md
+@@ -8,7 +8,8 @@ This module owns composer and plain-field dictation controls, composer overlay i
+ 
+ - A plain field's recording lives in `FieldDictationHost` at the app root, never in the field: a panel tab, a project switch or a closed panel unmounts or hides the field. `lib/dictation/fieldDictation.ts` holds the recordings by field key. The transcript goes to the field captured at start, mounted or not; starting in another field finishes the running one into its own.
+ - Closing a field's panel finishes its recording, however the panel closes. A panel registers itself with `useFieldPanelOpen`; a tab switch inside it keeps the registration, so the recording goes on. The check runs after the commit, so a panel that re-registers in the same update has not closed.
+-- A failed field recording keeps its audio until the user retries or discards it. The notice has Retry and no other way out, because the field may be hidden or gone.
++- A failed field recording keeps its audio until the user retries or discards it. The notice is the only way out, because the field may be hidden or gone: Insert when there is partial text, otherwise Discard, and Retry when `canRetryDictationFailure` allows it.
++- Every failed dictation view shows Retry only when `canRetryDictationFailure(errorReason)` is true. A failure with no audio to replay (`hooks/DOCUMENTATION.md`, *Read-aloud, TTS and dictation*) offers Discard alone.
+ - A context panel in its own window holds its close until its recordings end, since closing the window ends the microphone and the audio with it.
+ - Only 1 composer per window owns microphone capture and its keyboard confirmation. Inline controls leave the global dictation shortcut to the composer, because another listener can start 2 recordings from 1 key press.
+ - `onStart` runs once when dictation leaves idle, before the delayed transcript arrives, so the host associates it with the draft visible at recording start. `onSendStart` runs at each **Insert and send** confirmation, so the host captures the target the user confirmed; it also lets the mobile host hold the composer open until asynchronous insertion or submission settles.
+diff --git a/packages/ui/src/components/dictation/FieldDictationHost.tsx b/packages/ui/src/components/dictation/FieldDictationHost.tsx
+index 6de419c18..f047e915b 100644
+--- a/packages/ui/src/components/dictation/FieldDictationHost.tsx
++++ b/packages/ui/src/components/dictation/FieldDictationHost.tsx
+@@ -6,7 +6,7 @@ import type { DictationClient } from '@/lib/dictation/dictation-client';
+ import { useFieldDictationStore, type FieldRecording, type FieldRecordingActions } from '@/lib/dictation/fieldDictation';
+ import { useI18n } from '@/lib/i18n';
+ 
+-const FailureNotice: React.FC<{ error: string | null; actions: FieldRecordingActions; hasPartial: boolean }> = ({ error, actions, hasPartial }) => {
++const FailureNotice: React.FC<{ error: string | null; actions: FieldRecordingActions; hasPartial: boolean; canRetry: boolean }> = ({ error, actions, hasPartial, canRetry }) => {
+   const { t } = useI18n();
+   return (
+     <>
+@@ -23,16 +23,18 @@ const FailureNotice: React.FC<{ error: string | null; actions: FieldRecordingAct
+         >
+           {t(hasPartial ? 'chat.dictation.insert' : 'chat.dictation.discard')}
+         </Button>
+-        <Button type="button" variant="outline" size="xs" onClick={() => void actions.retryFailedDictation()}>
+-          {t('chat.dictation.retry')}
+-        </Button>
++        {canRetry ? (
++          <Button type="button" variant="outline" size="xs" onClick={() => void actions.retryFailedDictation()}>
++            {t('chat.dictation.retry')}
++          </Button>
++        ) : null}
+       </span>
+     </>
+   );
+ };
+ 
+-const renderFailure = (error: string | null, actions: FieldRecordingActions, hasPartial: boolean) => (
+-  <FailureNotice error={error} actions={actions} hasPartial={hasPartial} />
++const renderFailure = (error: string | null, actions: FieldRecordingActions, hasPartial: boolean, canRetry: boolean) => (
++  <FailureNotice error={error} actions={actions} hasPartial={hasPartial} canRetry={canRetry} />
+ );
+ 
+ const FieldRecordingEngine: React.FC<{ id: number; insert: FieldRecording['insert']; client?: DictationClient }> = ({ id, insert, client }) => {
+diff --git a/packages/ui/src/components/dictation/InlineDictationButton.tsx b/packages/ui/src/components/dictation/InlineDictationButton.tsx
+index 1e21c045b..8c778fc28 100644
+--- a/packages/ui/src/components/dictation/InlineDictationButton.tsx
++++ b/packages/ui/src/components/dictation/InlineDictationButton.tsx
+@@ -6,6 +6,7 @@ import { DictationWaveform } from '@/components/dictation/DictationWaveform';
+ import { ButtonTooltip } from '@/components/ui/action-toolbar';
+ import { useWaitingBlink } from '@/hooks/useDurationTicker';
+ import { cancelFieldDictation, finishFieldDictation, startFieldDictation, useFieldRecording } from '@/lib/dictation/fieldDictation';
++import { canRetryDictationFailure, dictationErrorText } from '@/lib/dictation/dictationFailure';
+ import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
+ import { isVSCodeRuntime } from '@/lib/desktop';
+ import { useI18n } from '@/lib/i18n';
+@@ -97,14 +98,16 @@ export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
+   if (status === 'failed') {
+     const failedActions: Array<{ key: string; label: string; icon: IconName; run: () => void }> = [
+       { key: 'discard', label: t('chat.dictation.discard'), icon: 'close', run: () => actions?.discardFailedDictation() },
+-      { key: 'retry', label: t('chat.dictation.retry'), icon: 'refresh', run: () => void actions?.retryFailedDictation() },
+     ];
++    if (canRetryDictationFailure(errorReason)) {
++      failedActions.push({ key: 'retry', label: t('chat.dictation.retry'), icon: 'refresh', run: () => void actions?.retryFailedDictation() });
++    }
+     if (partialTranscript.trim()) {
+       failedActions.push({ key: 'insert', label: t('chat.dictation.insert'), icon: 'check', run: () => { actions?.acceptPartialTranscript(); } });
+     }
+     return (
+       <>
+-        <span role="status" title={error ?? undefined} className="min-w-0 truncate typography-meta text-[var(--status-error-text)]">
++        <span role="status" title={dictationErrorText(t, error, errorReason) ?? undefined} className="min-w-0 truncate typography-meta text-[var(--status-error-text)]">
+           {t('chat.dictation.failed')}
+         </span>
+         {failedActions.map(({ key, label, icon, run }) => (
+diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
+index 40233be1b..e78306db2 100644
+--- a/packages/ui/src/hooks/DOCUMENTATION.md
++++ b/packages/ui/src/hooks/DOCUMENTATION.md
+@@ -63,6 +63,12 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
+ - Mobile Safari only unlocks audio inside a user gesture. Playback uses one shared `AudioContext`, resumes it when suspended, and plays a silent buffer to unlock; preparation must happen before the first asynchronous step.
+ - Local TTS synthesizes sentence chunks in a pipeline: the first chunk plays while the next synthesizes. Only the first chunk gets a clause split; splitting every sentence would chop prosody once playback hides synthesis time.
+ - Dictation streams microphone chunks while recording and keeps the server's partial transcript plus the audio segments so a failed dictation can be salvaged or retried instead of recording again.
++- A dictation that ends without text is a failure the user sees, never a quiet return to idle. A finish with no audio sent (`empty_recording`, its server stream cancelled like every other way out) and a final transcript with no words (`no_speech`) leave `status` at `failed` with that reason and no `error` string of their own; a microphone that never started is `failed` with the browser's error and the `no_audio` reason. Any other failure is `failed` too, and one with no audio segments also takes `no_audio`. The audio stays until the user discards it.
++- The hook holds reason codes, never display text. `dictationErrorText` (`lib/dictation/dictationFailure.ts`) gives every view the `error` string when there is one, else the translated message for the reason, so the text follows the current language.
++- `canRetryDictationFailure(errorReason)` is false for `empty_recording`, `no_speech` and `no_audio`, and every failed view (the composer overlay, the inline button, the field failure toast) hides Retry when it is false, since a retry with no audio does nothing and an empty transcript has nothing new to give.
++- Cancel works from `failed` as well as from recording and uploading.
++- While recording, 6 seconds without a level above 0.002 set the `mic_silent` reason, which the composer overlay shows as a warning under the timer, and the first louder level clears it. The 6 seconds count from when the microphone is acquired, so time spent on the permission prompt is not silence. The recording timer's tick checks them, not the audio callback, because an interrupted capture (a suspended audio context) delivers no frames at all. The compact recording controls (plain fields, the inline composer button) do not show it. The check stops once the recording is no longer `recording` or a finish has started.
++- A finish with no audio keeps an error already reported during the recording (a rejected stream start, for example) as its text, with the `empty_recording` reason so Retry stays hidden.
+ - Cancelling dictation dismisses the overlay immediately. Tearing down the audio graph can take about a second on mobile WebViews and must not delay the visible response.
+ - `useCustomServerVoices` keeps each answer with the server URL and runtime it was read for, and shows it only while both still match, so editing the address hides the old server's voices at once. It reads only a committed address (the one saved on open, on leaving the URL field, on Enter or on clearing it; the Dictation address also when the settings sync changes it, as `useCustomServerAddress` follows the address of a field it is given while that field is not focused), never a keystroke in between, only while the field still shows that address, and only after the voice keys have loaded, so a key an earlier build kept in the browser has moved to the server first. A later read for the same URL (a saved key, Retry) drops an earlier one still in flight, and a key save keeps the shown list until the new answer arrives. A failed read is never reported as a server without a list; only a 404 or 405 from an OpenChamber server too old to have the route is. Retry keeps the shown line until the new answer arrives.
+ - `useKeyProviders` reads the OpenCode providers that have a key, with what each means for the committed address. It reports `failed` when the read fails, so Settings shows an error and Retry, not an empty list. It keeps an answer with the address it was read for and shows only the provider list from an older address, with `matches` and `approved` cleared, so a half-typed address never selects a provider. The Key choice in Settings → Voice preselects the provider the server's `matches` names when the user has not chosen; a preselected provider is still asked about like any other, and its key goes only after the user taps Send key for that provider and server (`approved`). The browser sends only the user's choice (`keyProvider`: an id, `''` for none, absent while unchosen) and the server applies the same rule when it sends the key. The hook reads the list again on Retry of a failed voice-list read and after any Send key (`markKeyProvidersStale`, which every Key choice listens to), so a key that changed while Settings stayed open shows Send key again and a grant given in Dictation clears the same prompt in read-aloud, and vice versa. The voice list reads again only for a grant on its own server (`markKeyProvidersStale` carries the origin of an `added` or `kept` approval, and of Retry); a refused or failed approval, or a grant for another server, leaves a working list alone. A refusal is shown only for the provider, server and runtime it was sent for. An approval that fails (the request cannot be made, or the answer is not JSON or is a 5xx) shows its own line, "The approval could not be saved. Try again.", under the same rule, and Send key stays for another tap; when the provider list then cannot be read either, the field shows that error and Retry instead.
+@@ -163,6 +169,10 @@ The chat root is managed by the server and is not the project the user was last
+ 
+ `document.visibilityState` and `hasFocus()` are unreliable in a WKWebView. The app reported itself hidden while foregrounded, and the server's focus gate stopped suppressing push. The shell event is authoritative.
+ 
++### Why an empty dictation is a failure and not a return to idle
++
++Returning to idle closed the overlay and cleared the stream with no message, so a recording that heard nothing (another app holding the microphone, a denied permission, a recognizer that returned nothing) looked like speech the app had lost. Keeping it as `failed` with a reason tells the user what happened and lets them dismiss it on purpose. The silence warning while recording exists for the same case: another app can take the microphone and leave the capture running on silence.
++
+ ### Why local TTS splits only the first chunk at a clause boundary
+ 
+ A long opening sentence delays the first audio. Splitting it at a comma or semicolon helps only there; clause splits inside every sentence chop prosody, and later chunks are hidden by playback of the previous one.
 diff --git a/packages/ui/src/hooks/useDictation.capture.test.tsx b/packages/ui/src/hooks/useDictation.capture.test.tsx
-index 37c2f1f70..b4090ca0b 100644
+index 37c2f1f70..504287021 100644
 --- a/packages/ui/src/hooks/useDictation.capture.test.tsx
 +++ b/packages/ui/src/hooks/useDictation.capture.test.tsx
-@@ -97,16 +97,19 @@ const startWhilePromptOpen = () => {
+@@ -97,16 +97,16 @@ const startWhilePromptOpen = () => {
      return started;
  };
  
@@ -96,9 +237,6 @@ index 37c2f1f70..b4090ca0b 100644
 -    ['Finish', () => dictation.confirmDictation()],
 +for (const [ending, end, settled] of [
 +    ['Cancel', () => dictation.cancelDictation(), 'idle'],
-+    // Finish with no audio reached the sender is the failure the recovery
-+    // patch surfaces, not a silent return to idle; the next recording starts
-+    // after the failure is dismissed.
 +    ['Finish', () => dictation.confirmDictation(), 'failed'],
  ] as const) {
      test(`a microphone granted after ${ending} starts no timer or stream and leaves the next recording intact`, async () => {
@@ -111,7 +249,7 @@ index 37c2f1f70..b4090ca0b 100644
  
          await act(async () => {
              prompts[0].grant();
-@@ -116,9 +119,13 @@ for (const [ending, end] of [
+@@ -116,9 +116,13 @@ for (const [ending, end] of [
          expect(stoppedTracks).toEqual(['track']);
          expect(durationTimers()).toBe(0);
          expect(restartStream).not.toHaveBeenCalled();
@@ -126,289 +264,261 @@ index 37c2f1f70..b4090ca0b 100644
          await act(async () => {
              const next = dictation.startDictation();
              prompts[1].grant();
-diff --git a/packages/ui/src/hooks/useDictation.empty-result.test.tsx b/packages/ui/src/hooks/useDictation.empty-result.test.tsx
-new file mode 100644
-index 000000000..000b477dd
---- /dev/null
-+++ b/packages/ui/src/hooks/useDictation.empty-result.test.tsx
-@@ -0,0 +1,187 @@
-+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-+import * as bunTest from 'bun:test';
-+
-+// Bun implements setSystemTime but its bundled types do not declare it yet.
-+const setSystemTime = (bunTest as unknown as { setSystemTime: (date?: Date) => void }).setSystemTime;
-+import { Window } from 'happy-dom';
-+import React, { act } from 'react';
-+import { createRoot, type Root } from 'react-dom/client';
-+
-+import type { UseDictationResult } from './useDictation';
-+
-+// A dictation that produced no text used to return to idle with no message:
-+// the overlay closed and the recording was gone. These tests pin the audio and
-+// the failure so the user can see it and dismiss it on purpose.
-+
-+const senderState = {
-+    finalSeq: 0,
-+    finalText: '',
-+    segments: 1,
-+    finishError: null as Error | null,
-+    clears: 0,
-+    finished: false,
-+};
-+
-+mock.module('@/lib/dictation/dictation-client', () => ({
-+    dictationClient: {
-+        isConnected: false,
-+        onPartial: () => () => {},
-+        subscribeConnectionStatus: () => () => {},
-+        subscribeStreamError: () => () => {},
-+        abandonDictationStream: () => {},
-+    },
-+}));
-+
-+mock.module('@/lib/dictation/dictation-stream-sender', () => ({
-+    DictationStreamSender: class {
-+        getDictationId() { return 'dic_test'; }
-+        getFinalSeq() { return senderState.finalSeq; }
-+        hasSegments() { return senderState.segments > 0; }
-+        clearAll() { senderState.clears += 1; }
-+        resetStreamForReplay() {}
-+        restartStream() { return Promise.resolve(); }
-+        enqueueSegment() {}
-+        cancel() {}
-+        finish() {
-+            senderState.finished = true;
-+            if (senderState.finishError) {
-+                return Promise.reject(senderState.finishError);
-+            }
-+            return Promise.resolve({ dictationId: 'dic_test', text: senderState.finalText });
-+        }
-+    },
-+}));
-+
-+const audioState = {
-+    startError: null as Error | null,
-+    levels: new Set<(level: number) => void>(),
-+};
-+
-+mock.module('@/lib/dictation/use-dictation-audio-source', () => ({
-+    useDictationAudioSource: () => ({
-+        start: async () => {
-+            if (audioState.startError) throw audioState.startError;
-+            return true;
-+        },
-+        stop: async () => {},
-+        subscribeLevel: (listener: (level: number) => void) => {
-+            audioState.levels.add(listener);
-+            return () => { audioState.levels.delete(listener); };
-+        },
-+    }),
-+}));
-+
-+const { canRetryDictationFailure, useDictation } = await import('./useDictation');
-+
-+let dom: Window;
-+let root: Root;
-+let hook: UseDictationResult;
-+const transcripts: string[] = [];
-+
-+const Probe = () => {
-+    hook = useDictation({ onTranscript: (text) => transcripts.push(text) });
-+    return null;
-+};
-+
-+beforeEach(async () => {
-+    senderState.finalSeq = 0;
-+    senderState.finalText = '';
-+    senderState.segments = 1;
-+    senderState.finishError = null;
-+    audioState.startError = null;
-+    audioState.levels.clear();
-+    senderState.clears = 0;
-+    senderState.finished = false;
-+    transcripts.length = 0;
-+    dom = new Window();
-+    Object.assign(globalThis, { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true });
-+    const host = document.createElement('div');
-+    document.body.append(host);
-+    root = createRoot(host);
-+    await act(async () => root.render(<Probe />));
-+});
-+
-+afterEach(async () => {
-+    setSystemTime();
-+    await act(async () => root.unmount());
-+    await dom.happyDOM.close();
-+});
-+
-+/** Returns how many times the sender was cleared between start and finish. */
-+const dictate = async () => {
-+    await act(async () => { await hook.startDictation(); });
-+    const clearsBeforeConfirm = senderState.clears;
-+    await act(async () => { await hook.confirmDictation(); });
-+    return senderState.clears - clearsBeforeConfirm;
-+};
-+
-+describe('a dictation that transcribed nothing', () => {
-+    test('is shown as a failure instead of silently returning to idle', async () => {
-+        const clearsAfterFinish = await dictate();
-+
-+        expect(hook.status).toBe('failed');
-+        expect(hook.errorReason).toBe('no_speech');
-+        expect(hook.error).toContain('No speech was transcribed');
-+        expect(transcripts).toEqual([]);
-+        // Finishing an empty transcript keeps the audio; only discarding clears it.
-+        expect(clearsAfterFinish).toBe(0);
-+    });
-+
-+    test('is a failure even when no audio reached the sender', async () => {
-+        senderState.finalSeq = -1;
-+        senderState.segments = 0;
-+        await dictate();
-+
-+        expect(hook.status).toBe('failed');
-+        expect(hook.errorReason).toBe('empty_recording');
-+        expect(hook.error).toContain('Nothing was recorded');
-+        expect(transcripts).toEqual([]);
-+        expect(senderState.finished).toBe(false);
-+    });
-+
-+    test('a real finish failure is surfaced as a failed dictation', async () => {
-+        senderState.finishError = new Error('Dictation connection lost');
-+        await dictate();
-+
-+        expect(hook.status).toBe('failed');
-+        expect(hook.errorReason).toBeNull();
-+        expect(hook.error).toContain('Dictation connection lost');
-+        expect(transcripts).toEqual([]);
-+    });
-+
-+    test('says the microphone is silent while it is still recording, and clears it', async () => {
-+        await act(async () => { await hook.startDictation(); });
-+        const emit = (level: number) => { for (const listener of audioState.levels) listener(level); };
-+
-+        await act(async () => { emit(0); });
-+        setSystemTime(new Date(Date.now() + 7000));
-+        await act(async () => { emit(0); });
-+
-+        expect(hook.status).toBe('recording');
-+        expect(hook.error).toContain('No sound from the microphone');
-+
-+        await act(async () => { emit(0.4); });
-+        expect(hook.error).toBeNull();
-+    });
-+
-+    test('a microphone that never started is shown instead of doing nothing', async () => {
-+        audioState.startError = new Error('Permission denied');
-+        await act(async () => { await hook.startDictation(); });
-+
-+        expect(hook.status).toBe('failed');
-+        expect(hook.errorReason).toBe('start_failed');
-+        expect(hook.error).toContain('Permission denied');
-+        expect(canRetryDictationFailure(hook.errorReason)).toBe(false);
-+    });
-+
-+    test('dismissing the empty result clears the retained audio', async () => {
-+        const clearsAfterFinish = await dictate();
-+        expect(clearsAfterFinish).toBe(0);
-+        const clearsBeforeDiscard = senderState.clears;
-+
-+        await act(async () => { hook.discardFailedDictation(); });
-+
-+        expect(hook.status).toBe('idle');
-+        expect(senderState.clears).toBe(clearsBeforeDiscard + 1);
-+    });
-+});
 diff --git a/packages/ui/src/hooks/useDictation.test.ts b/packages/ui/src/hooks/useDictation.test.ts
-index 018f7cf19..1c7a25443 100644
+index 018f7cf19..e2fea5305 100644
 --- a/packages/ui/src/hooks/useDictation.test.ts
 +++ b/packages/ui/src/hooks/useDictation.test.ts
-@@ -439,6 +439,11 @@ describe('useDictation stream errors', () => {
+@@ -1,9 +1,10 @@
+-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
++import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+ import { Window } from 'happy-dom';
+ import React, { act } from 'react';
+ import { createRoot, type Root } from 'react-dom/client';
+ 
+ import { DictationClient, type DictationClientMessage, type DictationServerMessage } from '@/lib/dictation/dictation-client';
++import { canRetryDictationFailure, dictationErrorText } from '@/lib/dictation/dictationFailure';
+ import type { RelayTunnelWebSocket } from '@/lib/relay/tunnel-client';
+ import { useConfigStore } from '@/stores/useConfigStore';
+ import { applySettingsToStores } from '@/lib/settings/registry';
+@@ -47,12 +48,12 @@ class FakeAudioContext {
+     }
+ }
+ 
+-/** One second of audio, delivered the way the microphone delivers it. */
+-const speakOneSecond = () => {
++/** One second of audio, delivered the way the microphone delivers it; silent unless given a level. */
++const speakOneSecond = (amplitude = 0) => {
+     const callbacks = Math.ceil(SAMPLES_PER_CHUNK / PROCESSOR_SAMPLES);
+     for (let i = 0; i < callbacks; i++) {
+         processor?.onaudioprocess?.({
+-            inputBuffer: { getChannelData: () => new Float32Array(PROCESSOR_SAMPLES) },
++            inputBuffer: { getChannelData: () => new Float32Array(PROCESSOR_SAMPLES).fill(amplitude) },
+         });
+     }
+ };
+@@ -280,6 +281,7 @@ describe('useDictation stream errors', () => {
+     });
+ 
+     afterEach(() => {
++        setSystemTime();
+         act(() => root?.unmount());
+         root = null;
+         client.cancelAllForRuntimeSwitch();
+@@ -414,6 +416,7 @@ describe('useDictation stream errors', () => {
+     });
+ 
+     const started = () => socket.sent.filter((message) => message.type === 'start').map((message) => message.dictationId);
++    const shownError = () => dictationErrorText((key) => key, latest?.error ?? null, latest?.errorReason ?? null);
+     const cancelled = () => socket.sent.filter((message) => message.type === 'cancel').map((message) => message.dictationId);
+ 
+     test('every way out of a recording leaves no stream open on the server', async () => {
+@@ -439,6 +442,12 @@ describe('useDictation stream errors', () => {
              await latest?.confirmDictation();
          });
          expect(cancelled()).toEqual(started());
-+        // A finish with no audio stays on screen as a failure until dismissed.
 +        expect(latest?.status).toBe('failed');
++        expect(shownError()).toBe('chat.dictation.error.emptyRecording');
++        expect(canRetryDictationFailure(latest?.errorReason ?? null)).toBe(false);
 +        await act(async () => {
 +            await latest?.discardFailedDictation();
 +        });
  
          await record(true);
          const dictationId = started()[2];
+@@ -460,6 +469,131 @@ describe('useDictation stream errors', () => {
+         expect(cancelled()).toEqual(started());
+     });
+ 
++    test('a finish whose transcript has no words stays on screen as a failure without Retry', async () => {
++        await mount();
++        await act(async () => {
++            await latest?.startDictation();
++        });
++        await act(async () => speakOneSecond());
++        await act(async () => {
++            const finishSent = socket.nextSent('finish');
++            const confirmed = latest?.confirmDictation();
++            await finishSent;
++            socket.emit({ type: 'final', dictationId: started()[0], text: '  ' });
++            await confirmed;
++        });
++
++        expect(latest?.status).toBe('failed');
++        expect(shownError()).toBe('chat.dictation.error.noSpeech');
++        expect(canRetryDictationFailure(latest?.errorReason ?? null)).toBe(false);
++        expect(transcripts).toEqual([]);
++
++        await act(async () => latest?.discardFailedDictation());
++        expect(latest?.status).toBe('idle');
++    });
++
++    test('a microphone that never starts is a failure without Retry, and Cancel closes it', async () => {
++        Object.defineProperty(globalThis.navigator, 'mediaDevices', {
++            configurable: true,
++            value: { getUserMedia: async () => { throw new Error('Permission denied'); } },
++        });
++        await mount();
++        await act(async () => {
++            await latest?.startDictation();
++        });
++
++        expect(latest?.status).toBe('failed');
++        expect(shownError()).toBe('Permission denied');
++        expect(canRetryDictationFailure(latest?.errorReason ?? null)).toBe(false);
++
++        await act(async () => latest?.cancelDictation());
++        expect(latest?.status).toBe('idle');
++    });
++
++    test('a stream that dies before any audio fails without Retry', async () => {
++        await mount();
++        await act(async () => {
++            await latest?.startDictation();
++        });
++        await act(async () => {
++            socket.emit({ type: 'error', dictationId: started()[0], error: 'Transcription failed', retryable: true });
++        });
++
++        expect(latest?.status).toBe('failed');
++        expect(shownError()).toBe('Transcription failed');
++        expect(canRetryDictationFailure(latest?.errorReason ?? null)).toBe(false);
++    });
++
++    test('a capture without sound for 6 seconds after the microphone opens says so while recording, and a finish with words clears it', async () => {
++        const silentMessage = 'chat.dictation.warning.micSilent';
++        let now = Date.parse('2026-01-01T10:00:00Z');
++        setSystemTime(new Date(now));
++        // The recording timer's tick is the clock; the test fires it.
++        const ticks: Array<() => void> = [];
++        const realSetInterval = globalThis.setInterval;
++        // SAFETY: the stand-in takes the (handler, delay) form the hook uses and returns a real interval handle.
++        const intervals = spyOn(globalThis, 'setInterval').mockImplementation(((handler: () => void, delay?: number) => {
++            if (delay !== 1000) return realSetInterval(handler, delay);
++            ticks.push(handler);
++            return realSetInterval(() => undefined, 1 << 30);
++        }) as typeof setInterval);
++        const tick = async (seconds: number) => {
++            now += seconds * 1000;
++            setSystemTime(new Date(now));
++            await act(async () => ticks.at(-1)?.());
++        };
++        let grant!: () => void;
++        Object.defineProperty(globalThis.navigator, 'mediaDevices', {
++            configurable: true,
++            value: {
++                getUserMedia: () => new Promise((resolve) => {
++                    grant = () => resolve({ getTracks: () => [{ stop: () => { stoppedTracks += 1; } }] });
++                }),
++            },
++        });
++        await mount();
++        let starting: Promise<void> | undefined;
++        await act(async () => {
++            starting = latest?.startDictation();
++        });
++        // 30 seconds on the permission prompt are not silence.
++        now += 30_000;
++        setSystemTime(new Date(now));
++        await act(async () => {
++            grant();
++            await starting;
++        });
++        await tick(1);
++        expect(shownError()).toBeNull();
++
++        // An interrupted capture delivers no frames at all.
++        await tick(5);
++        expect(latest?.status).toBe('recording');
++        expect(shownError()).toBe(silentMessage);
++
++        await act(async () => speakOneSecond(0.4));
++        expect(shownError()).toBeNull();
++
++        await tick(1);
++        await act(async () => speakOneSecond(0));
++        await tick(4);
++        expect(shownError()).toBeNull();
++        await tick(1);
++        expect(shownError()).toBe(silentMessage);
++        intervals.mockRestore();
++        await act(async () => {
++            const finishSent = socket.nextSent('finish');
++            const confirmed = latest?.confirmDictation();
++            await finishSent;
++            socket.emit({ type: 'final', dictationId: started()[0], text: 'hello' });
++            await confirmed;
++        });
++
++        expect(transcripts).toEqual(['hello']);
++        expect(latest?.status).toBe('idle');
++        expect(shownError()).toBeNull();
++    });
++
+     test('a recording whose stream the server released replays on the next audio', async () => {
+         await mount();
+         await act(async () => {
+@@ -597,6 +731,14 @@ describe('useDictation stream errors', () => {
+         // fail the same dictation a second time.
+         expect(errors.map((error) => error.message)).toEqual(['Dictation STT not configured']);
+         expect(latest?.error).toBe('Dictation STT not configured');
++
++        // Finished before any audio: the known reason stays, with no Retry.
++        await act(async () => {
++            await latest?.confirmDictation();
++        });
++        expect(latest?.status).toBe('failed');
++        expect(shownError()).toBe('Dictation STT not configured');
++        expect(canRetryDictationFailure(latest?.errorReason ?? null)).toBe(false);
+     });
+ 
+     test('a missing model is reported but does not end the recording', async () => {
 diff --git a/packages/ui/src/hooks/useDictation.ts b/packages/ui/src/hooks/useDictation.ts
-index 13637f6d2..f2a1a2b59 100644
+index 13637f6d2..8414b3a99 100644
 --- a/packages/ui/src/hooks/useDictation.ts
 +++ b/packages/ui/src/hooks/useDictation.ts
-@@ -1,3 +1,19 @@
-+/**
-+ * Streaming dictation state machine.
-+ *
-+ * Status flow: idle -> recording -> uploading -> idle | failed.
-+ * While recording, mic PCM chunks stream to the server, which transcribes them
-+ * segment by segment; confirm finalizes and resolves the full text. Nothing is
-+ * shown while recording — `partialTranscript` holds whatever the server has
-+ * transcribed so far and exists only so a failed dictation can be salvaged
-+ * instead of losing minutes of speech. Failed dictations also retain their
-+ * audio segments so retry can replay them.
-+ *
-+ * A finish that yields no text is a failure, not a silent return to idle: an
-+ * empty final (nothing heard) or a finish with no audio keeps the overlay up
-+ * with the reason, and the audio stays until the user dismisses it. Dropping
-+ * that case back to idle is how a dictation could disappear with no message.
-+ */
+@@ -3,12 +3,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  
- import { useCallback, useEffect, useRef, useState } from 'react';
- 
-@@ -9,6 +25,33 @@ import { readTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
+ import { dictationClient, type DictationClient, type DictationStartOptions } from '@/lib/dictation/dictation-client';
+ import { DictationStreamSender } from '@/lib/dictation/dictation-stream-sender';
++import { DICTATION_EMPTY_RECORDING, DICTATION_MIC_SILENT, DICTATION_NO_AUDIO, DICTATION_NO_SPEECH } from '@/lib/dictation/dictationFailure';
+ import { useDictationAudioSource, type DictationLevelListener } from '@/lib/dictation/use-dictation-audio-source';
+ import { useConfigStore } from '@/stores/useConfigStore';
+ import { readTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
  
  export type DictationStatus = 'idle' | 'recording' | 'uploading' | 'failed';
  
-+/**
-+ * Why a finished dictation produced nothing to insert. Both are shown as a
-+ * failed dictation instead of going quiet: an empty result means the
-+ * microphone or the recognizer gave nothing, and silently returning to idle
-+ * makes minutes of speech look like they were lost.
-+ */
-+export const DICTATION_EMPTY_RECORDING = 'empty_recording';
-+export const DICTATION_NO_SPEECH = 'no_speech';
-+/** The microphone never started (permission, no device, no AudioContext). */
-+const DICTATION_START_FAILED = 'start_failed';
-+const DICTATION_EMPTY_RECORDING_MESSAGE = 'Nothing was recorded. Check your microphone and try again.';
-+const DICTATION_NO_SPEECH_MESSAGE = 'No speech was transcribed. Check your microphone and try again.';
-+/** Said while recording when nothing is reaching the capture (another app took the mic). */
-+const DICTATION_MIC_SILENT_MESSAGE = 'No sound from the microphone. Check the mic or close other voice apps.';
-+
-+/** Below this normalized level the capture is treated as hearing nothing. */
 +const MIC_SILENT_LEVEL = 0.002;
-+/** How long the capture must stay silent before saying so, in milliseconds. */
 +const MIC_SILENT_MS = 6000;
-+
-+/** Whether the failed overlay has audio worth replaying through Retry. */
-+export const canRetryDictationFailure = (errorReason: string | null): boolean => (
-+    errorReason !== DICTATION_EMPTY_RECORDING
-+    && errorReason !== DICTATION_NO_SPEECH
-+    && errorReason !== DICTATION_START_FAILED
-+);
 +
  export interface UseDictationOptions {
      onTranscript?: (text: string) => void;
      onError?: (error: Error) => void;
-@@ -160,29 +203,47 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+@@ -105,12 +109,17 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+         }
+     }, []);
+ 
++    const quietSinceRef = useRef(0);
+     const startDurationTracking = useCallback(() => {
+         if (durationIntervalRef.current) {
+             return;
+         }
++        quietSinceRef.current = Date.now();
+         durationIntervalRef.current = setInterval(() => {
+             setDuration((prev) => prev + 1);
++            if (!actionGateRef.current.confirming && Date.now() - quietSinceRef.current >= MIC_SILENT_MS) {
++                setErrorReason((current) => current ?? DICTATION_MIC_SILENT);
++            }
+         }, DURATION_TICK_MS);
+     }, []);
+ 
+@@ -160,30 +169,39 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
          });
      }, [client, reportError]);
  
-+    /**
-+     * A finish that produced no text. The recording is kept and surfaced as a
-+     * failure instead of returning to idle: a dictation that heard nothing
-+     * must not disappear as if it were never recorded.
-+     */
 +    const handleEmptyTranscript = useCallback(
 +        (reason: typeof DICTATION_EMPTY_RECORDING | typeof DICTATION_NO_SPEECH): null => {
 +            setDuration(0);
 +            setStatus('failed');
-+            setError(reason === DICTATION_EMPTY_RECORDING
-+                ? DICTATION_EMPTY_RECORDING_MESSAGE
-+                : DICTATION_NO_SPEECH_MESSAGE);
 +            setErrorReason(reason);
 +            return null;
 +        },
@@ -421,8 +531,6 @@ index 13637f6d2..f2a1a2b59 100644
 -            setStatus('idle');
              const transcriptText = text.trim().length > 0 ? text.trim() : latestPartialRef.current.trim();
 -            clearStreamingState();
-+            // Nothing to insert: keep the audio and say so. Clearing the stream
-+            // here was how a dictation could vanish with no message at all.
              if (!transcriptText) {
 -                return null;
 +                return handleEmptyTranscript(DICTATION_NO_SPEECH);
@@ -444,64 +552,48 @@ index 13637f6d2..f2a1a2b59 100644
 -            } else {
 -                setStatus('idle');
 -            }
-+            // Always visible: a failure that fell back to idle hid its error and
-+            // took the recording with it.
 +            setStatus('failed');
              reportError(failure);
++            if (!senderRef.current?.hasSegments()) {
++                setErrorReason(DICTATION_NO_AUDIO);
++            }
          },
          [reportError],
-@@ -207,6 +268,33 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+     );
+@@ -207,6 +225,19 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
          audioStopRef.current = audio.stop;
      }, [audio.stop]);
  
-+    // An empty recording is how a dictation gets lost: another app takes the
-+    // microphone (an assistant started from the power button, a call) and the
-+    // capture keeps running on silence. Say so while there is still time to
-+    // stop and try again, and clear it as soon as sound comes back.
-+    const quietSinceRef = useRef(0);
 +    useEffect(() => {
 +        if (status !== 'recording') {
-+            quietSinceRef.current = 0;
 +            return;
 +        }
-+        quietSinceRef.current = Date.now();
 +        return audio.subscribeLevel((level) => {
-+            if (level > MIC_SILENT_LEVEL) {
-+                quietSinceRef.current = 0;
-+                setError((current) => current === DICTATION_MIC_SILENT_MESSAGE ? null : current);
++            if (level <= MIC_SILENT_LEVEL) {
 +                return;
 +            }
-+            if (quietSinceRef.current === 0) {
-+                quietSinceRef.current = Date.now();
-+                return;
-+            }
-+            if (Date.now() - quietSinceRef.current >= MIC_SILENT_MS) {
-+                setError((current) => current ?? DICTATION_MIC_SILENT_MESSAGE);
-+            }
++            quietSinceRef.current = Date.now();
++            setErrorReason((current) => current === DICTATION_MIC_SILENT ? null : current);
 +        });
 +    }, [audio, status]);
 +
      useEffect(() => {
          return client.subscribeStreamError((dictationId, streamError) => {
              if (senderRef.current?.getDictationId() !== dictationId) {
-@@ -269,9 +357,14 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+@@ -269,9 +300,10 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
          } catch (err) {
              await audio.stop().catch(() => undefined);
              stopDurationTracking();
 -            setStatus('idle');
 -            statusRef.current = 'idle';
-+            // A microphone that never started is a failure the user must see;
-+            // returning to idle made a denied permission look like a dead button.
 +            setStatus('failed');
 +            statusRef.current = 'failed';
              reportError(err);
-+            // reportError takes the reason from the error; a start failure has
-+            // none, and the overlay uses this one to hide a useless Retry.
-+            setErrorReason(DICTATION_START_FAILED);
++            setErrorReason(DICTATION_NO_AUDIO);
          } finally {
              gate.starting = false;
          }
-@@ -282,7 +375,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+@@ -282,7 +314,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
          if (gate.cancelling) {
              return;
          }
@@ -510,20 +602,27 @@ index 13637f6d2..f2a1a2b59 100644
              return;
          }
          gate.cancelling = true;
-@@ -324,7 +417,11 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+@@ -314,7 +346,6 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+         }
+ 
+         gate.confirming = true;
+-        clearError();
+         stopDurationTracking();
+ 
+         try {
+@@ -324,8 +355,10 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
  
              const finalSeq = senderRef.current?.getFinalSeq() ?? -1;
              if (finalSeq < 0) {
 -                return handleSuccess('');
-+                // No audio reached the server, so nothing is left to finish:
-+                // close its stream as every other way out does, and keep the
-+                // failure on screen.
 +                senderRef.current?.cancel();
 +                return handleEmptyTranscript(DICTATION_EMPTY_RECORDING);
              }
++            clearError();
  
              const result = await senderRef.current!.finish(finalSeq);
-@@ -337,7 +434,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
+             return handleSuccess(result.text);
+@@ -337,7 +370,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
          } finally {
              gate.confirming = false;
          }
@@ -532,3 +631,309 @@ index 13637f6d2..f2a1a2b59 100644
  
      const retryFailedDictation = useCallback(async (): Promise<string | null> => {
          const gate = actionGateRef.current;
+diff --git a/packages/ui/src/hooks/useFieldRecordingEngine.ts b/packages/ui/src/hooks/useFieldRecordingEngine.ts
+index 54d456ffb..631a6ff61 100644
+--- a/packages/ui/src/hooks/useFieldRecordingEngine.ts
++++ b/packages/ui/src/hooks/useFieldRecordingEngine.ts
+@@ -5,6 +5,7 @@ import { useDictation } from '@/hooks/useDictation';
+ import { isContextWindow } from '@/lib/contextWindow/role';
+ import { isDesktopShell } from '@/lib/desktop';
+ import type { DictationClient } from '@/lib/dictation/dictation-client';
++import { canRetryDictationFailure, dictationErrorText } from '@/lib/dictation/dictationFailure';
+ import {
+   attachFieldRecording,
+   deliverFieldText,
+@@ -24,7 +25,7 @@ export const useFieldRecordingEngine = ({ id, insert, client, renderFailure }: {
+   id: number;
+   insert: FieldRecording['insert'];
+   client?: DictationClient;
+-  renderFailure: (error: string | null, actions: FieldRecordingActions, hasPartial: boolean) => React.ReactNode;
++  renderFailure: (error: string | null, actions: FieldRecordingActions, hasPartial: boolean, canRetry: boolean) => React.ReactNode;
+ }): void => {
+   const { t } = useI18n();
+   const dictation = useDictation({ onTranscript: (text) => void deliverFieldText(insert, text) }, client);
+@@ -62,20 +63,22 @@ export const useFieldRecordingEngine = ({ id, insert, client, renderFailure }: {
+   }, [error, errorReason, id, started, status, t]);
+ 
+   const hasPartial = partialTranscript.trim().length > 0;
++  const canRetry = canRetryDictationFailure(errorReason);
++  const errorText = dictationErrorText(t, error, errorReason);
+   React.useEffect(() => {
+     if (status !== 'failed') return;
+     shownFailures += 1;
+     const toastId = `field-dictation-${shownFailures}`;
+     toast.error(t('chat.dictation.failed'), {
+       id: toastId,
+-      description: renderFailure(error, actions, hasPartial),
++      description: renderFailure(errorText, actions, hasPartial, canRetry),
+       duration: Infinity,
+       dismissible: false,
+       closeButton: false,
+       action: React.createElement(React.Fragment),
+     });
+     return () => { toast.dismiss(toastId); };
+-  }, [actions, error, hasPartial, renderFailure, status, t]);
++  }, [actions, canRetry, errorText, hasPartial, renderFailure, status, t]);
+ };
+ 
+ export const useCloseWindowAfterRecordings = (busy: boolean): void => {
+diff --git a/packages/ui/src/lib/dictation/DOCUMENTATION.md b/packages/ui/src/lib/dictation/DOCUMENTATION.md
+index da1fca616..bf087223f 100644
+--- a/packages/ui/src/lib/dictation/DOCUMENTATION.md
++++ b/packages/ui/src/lib/dictation/DOCUMENTATION.md
+@@ -2,7 +2,7 @@
+ 
+ ## Ownership
+ 
+-This module owns microphone capture, chunk conversion, ordered replay and the runtime-scoped dictation connection. The server owns recognition and optional correction.
++This module owns microphone capture, chunk conversion, ordered replay and the runtime-scoped dictation connection, plus the failure reasons every dictation view reads (`dictationFailure.ts`: whether Retry applies and which message a reason shows). The server owns recognition and optional correction.
+ 
+ ## Invariants
+ 
+diff --git a/packages/ui/src/lib/dictation/dictationFailure.ts b/packages/ui/src/lib/dictation/dictationFailure.ts
+new file mode 100644
+index 000000000..244704d90
+--- /dev/null
++++ b/packages/ui/src/lib/dictation/dictationFailure.ts
+@@ -0,0 +1,31 @@
++import type { I18nKey } from '@/lib/i18n';
++
++export const DICTATION_EMPTY_RECORDING = 'empty_recording';
++export const DICTATION_NO_SPEECH = 'no_speech';
++export const DICTATION_NO_AUDIO = 'no_audio';
++export const DICTATION_MIC_SILENT = 'mic_silent';
++
++const reasonTextKey = (errorReason: string | null): I18nKey | null => {
++    switch (errorReason) {
++        case DICTATION_EMPTY_RECORDING: return 'chat.dictation.error.emptyRecording';
++        case DICTATION_NO_SPEECH: return 'chat.dictation.error.noSpeech';
++        case DICTATION_MIC_SILENT: return 'chat.dictation.warning.micSilent';
++        default: return null;
++    }
++};
++
++export const canRetryDictationFailure = (errorReason: string | null): boolean => (
++    errorReason !== DICTATION_EMPTY_RECORDING
++    && errorReason !== DICTATION_NO_SPEECH
++    && errorReason !== DICTATION_NO_AUDIO
++);
++
++export const dictationErrorText = (
++    t: (key: I18nKey) => string,
++    error: string | null,
++    errorReason: string | null,
++): string | null => {
++    if (error) return error;
++    const key = reasonTextKey(errorReason);
++    return key ? t(key) : null;
++};
+diff --git a/packages/ui/src/lib/i18n/messages/ar.ts b/packages/ui/src/lib/i18n/messages/ar.ts
+index 850a5c6d2..e8c064caf 100644
+--- a/packages/ui/src/lib/i18n/messages/ar.ts
++++ b/packages/ui/src/lib/i18n/messages/ar.ts
+@@ -2686,6 +2686,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': 'إدراج وإرسال',
+   'chat.dictation.retry': 'إعادة محاولة التفريغ النصي',
+   'chat.dictation.discard': 'تجاهل التسجيل',
++  'chat.dictation.error.emptyRecording': 'لم يُسجَّل أي شيء. تحقق من الميكروفون وحاول مرة أخرى.',
++  'chat.dictation.error.noSpeech': 'لم يُفرَّغ أي كلام. تحقق من الميكروفون وحاول مرة أخرى.',
++  'chat.dictation.warning.micSilent': 'لا يصل أي صوت من الميكروفون. تحقق من الميكروفون أو أغلق تطبيقات الصوت الأخرى.',
+   'chat.snippetAutocomplete.action.addNew': 'إضافة مقتطف جديد',
+   'chat.snippetAutocomplete.empty': 'لم يتم العثور على مقتطفات',
+   'chat.snippetAutocomplete.footer': '↑↓ للتنقل • Enter للاختيار • Esc للإغلاق',
+diff --git a/packages/ui/src/lib/i18n/messages/de.ts b/packages/ui/src/lib/i18n/messages/de.ts
+index e3e27c411..d99e78ba9 100644
+--- a/packages/ui/src/lib/i18n/messages/de.ts
++++ b/packages/ui/src/lib/i18n/messages/de.ts
+@@ -2508,6 +2508,9 @@ export const dict = {
+   'chat.dictation.insertAndSend': 'Einfügen und senden',
+   'chat.dictation.retry': 'Transkription erneut versuchen',
+   'chat.dictation.discard': 'Aufnahme verwerfen',
++  'chat.dictation.error.emptyRecording': 'Es wurde nichts aufgenommen. Prüfe dein Mikrofon und versuche es erneut.',
++  'chat.dictation.error.noSpeech': 'Es wurde keine Sprache erkannt. Prüfe dein Mikrofon und versuche es erneut.',
++  'chat.dictation.warning.micSilent': 'Kein Ton vom Mikrofon. Prüfe das Mikrofon oder schließe andere Sprach-Apps.',
+   'chat.snippetAutocomplete.action.addNew': 'Neues Snippet hinzufügen',
+   'chat.snippetAutocomplete.empty': 'Keine Snippets gefunden',
+   'chat.snippetAutocomplete.footer': '↑↓ navigieren • Enter auswählen • Esc schließen',
+diff --git a/packages/ui/src/lib/i18n/messages/en.ts b/packages/ui/src/lib/i18n/messages/en.ts
+index bdcdb86a1..8fb66502c 100644
+--- a/packages/ui/src/lib/i18n/messages/en.ts
++++ b/packages/ui/src/lib/i18n/messages/en.ts
+@@ -2795,6 +2795,9 @@ export const dict = {
+   'chat.dictation.insertAndSend': 'Insert and send',
+   'chat.dictation.retry': 'Retry transcription',
+   'chat.dictation.discard': 'Discard recording',
++  'chat.dictation.error.emptyRecording': 'Nothing was recorded. Check your microphone and try again.',
++  'chat.dictation.error.noSpeech': 'No speech was transcribed. Check your microphone and try again.',
++  'chat.dictation.warning.micSilent': 'No sound from the microphone. Check the mic or close other voice apps.',
+   'chat.snippetAutocomplete.action.addNew': 'Add new snippet',
+   'chat.snippetAutocomplete.empty': 'No snippets found',
+   'chat.snippetAutocomplete.footer': '↑↓ navigate • Enter select • Esc close',
+diff --git a/packages/ui/src/lib/i18n/messages/es.ts b/packages/ui/src/lib/i18n/messages/es.ts
+index a4e473179..103caa7c7 100644
+--- a/packages/ui/src/lib/i18n/messages/es.ts
++++ b/packages/ui/src/lib/i18n/messages/es.ts
+@@ -2021,6 +2021,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': 'Insertar y enviar',
+   'chat.dictation.retry': 'Reintentar transcripción',
+   'chat.dictation.discard': 'Descartar grabación',
++  'chat.dictation.error.emptyRecording': 'No se grabó nada. Revisa el micrófono e inténtalo de nuevo.',
++  'chat.dictation.error.noSpeech': 'No se transcribió ninguna voz. Revisa el micrófono e inténtalo de nuevo.',
++  'chat.dictation.warning.micSilent': 'No llega sonido del micrófono. Revisa el micrófono o cierra otras apps de voz.',
+   'chat.history.loadOlder': 'Cargar mensajes anteriores',
+   "chat.appLink.confirm.title": "¿Abrir este enlace en otra aplicación?",
+   "chat.appLink.confirm.description": "Este enlace del chat usa el protocolo {scheme} y se abrirá en otra aplicación.",
+diff --git a/packages/ui/src/lib/i18n/messages/fr.ts b/packages/ui/src/lib/i18n/messages/fr.ts
+index a9bbacfce..d1d493825 100644
+--- a/packages/ui/src/lib/i18n/messages/fr.ts
++++ b/packages/ui/src/lib/i18n/messages/fr.ts
+@@ -2497,6 +2497,9 @@ export const dict = {
+   'chat.dictation.insertAndSend': 'Insérer et envoyer',
+   'chat.dictation.retry': 'Réessayer la transcription',
+   'chat.dictation.discard': 'Abandonner l\'enregistrement',
++  'chat.dictation.error.emptyRecording': 'Rien n\'a été enregistré. Vérifiez votre micro et réessayez.',
++  'chat.dictation.error.noSpeech': 'Aucune parole n\'a été transcrite. Vérifiez votre micro et réessayez.',
++  'chat.dictation.warning.micSilent': 'Aucun son ne provient du micro. Vérifiez le micro ou fermez les autres applis vocales.',
+   'chat.snippetAutocomplete.action.addNew': 'Ajouter un nouvel extrait',
+   'chat.snippetAutocomplete.empty': 'Aucun extrait trouvé',
+   'chat.snippetAutocomplete.footer': '↑↓ naviguer • Entrer sélectionner • Esc fermer',
+diff --git a/packages/ui/src/lib/i18n/messages/he.ts b/packages/ui/src/lib/i18n/messages/he.ts
+index bbf5dfcfe..0d2c7f229 100644
+--- a/packages/ui/src/lib/i18n/messages/he.ts
++++ b/packages/ui/src/lib/i18n/messages/he.ts
+@@ -2685,6 +2685,9 @@ export const dict = {
+   'chat.dictation.insertAndSend': 'הוסף ושלח',
+   'chat.dictation.retry': 'נסה לתמלל שוב',
+   'chat.dictation.discard': 'מחק הקלטה',
++  'chat.dictation.error.emptyRecording': 'לא הוקלט דבר. בדקו את המיקרופון ונסו שוב.',
++  'chat.dictation.error.noSpeech': 'לא תומלל דיבור. בדקו את המיקרופון ונסו שוב.',
++  'chat.dictation.warning.micSilent': 'אין קול מהמיקרופון. בדקו את המיקרופון או סגרו אפליקציות קול אחרות.',
+   'chat.snippetAutocomplete.action.addNew': 'הוסף קטע קוד חדש',
+   'chat.snippetAutocomplete.empty': 'לא נמצאו קטעי קוד',
+   'chat.snippetAutocomplete.footer': '↑↓ ניווט • Enter בחירה • Esc סגירה',
+diff --git a/packages/ui/src/lib/i18n/messages/ja.ts b/packages/ui/src/lib/i18n/messages/ja.ts
+index 9f0e7ca79..023921479 100644
+--- a/packages/ui/src/lib/i18n/messages/ja.ts
++++ b/packages/ui/src/lib/i18n/messages/ja.ts
+@@ -2791,6 +2791,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': '挿入して送信',
+   'chat.dictation.retry': '文字起こしを再試行',
+   'chat.dictation.discard': '録音を破棄',
++  'chat.dictation.error.emptyRecording': '何も録音されませんでした。マイクを確認して、もう一度お試しください。',
++  'chat.dictation.error.noSpeech': '音声を文字起こしできませんでした。マイクを確認して、もう一度お試しください。',
++  'chat.dictation.warning.micSilent': 'マイクから音が届いていません。マイクを確認するか、ほかの音声アプリを閉じてください。',
+   'chat.snippetAutocomplete.action.addNew': '新しいスニペットを追加',
+   'chat.snippetAutocomplete.empty': 'スニペットが見つかりません',
+   'chat.snippetAutocomplete.footer': '↑↓ 移動 • Enter 選択 • Esc 閉じる',
+diff --git a/packages/ui/src/lib/i18n/messages/ko.ts b/packages/ui/src/lib/i18n/messages/ko.ts
+index d60025889..531a94abf 100644
+--- a/packages/ui/src/lib/i18n/messages/ko.ts
++++ b/packages/ui/src/lib/i18n/messages/ko.ts
+@@ -2795,6 +2795,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': '삽입 후 전송',
+   'chat.dictation.retry': '변환 다시 시도',
+   'chat.dictation.discard': '녹음 삭제',
++  'chat.dictation.error.emptyRecording': '녹음된 내용이 없습니다. 마이크를 확인한 뒤 다시 시도하세요.',
++  'chat.dictation.error.noSpeech': '변환된 음성이 없습니다. 마이크를 확인한 뒤 다시 시도하세요.',
++  'chat.dictation.warning.micSilent': '마이크에서 소리가 들어오지 않습니다. 마이크를 확인하거나 다른 음성 앱을 닫으세요.',
+   'chat.snippetAutocomplete.action.addNew': '새 스니펫 추가',
+   'chat.snippetAutocomplete.empty': '스니펫을 찾을 수 없음',
+   'chat.snippetAutocomplete.footer': '↑↓ 이동 • Enter 선택 • Esc 닫기',
+diff --git a/packages/ui/src/lib/i18n/messages/nl.ts b/packages/ui/src/lib/i18n/messages/nl.ts
+index 7c181b69c..d5d136afa 100644
+--- a/packages/ui/src/lib/i18n/messages/nl.ts
++++ b/packages/ui/src/lib/i18n/messages/nl.ts
+@@ -2795,6 +2795,9 @@ export const dict = {
+   'chat.dictation.insertAndSend': 'Invoegen en verzenden',
+   'chat.dictation.retry': 'Transcriptie opnieuw proberen',
+   'chat.dictation.discard': 'Opname weggooien',
++  'chat.dictation.error.emptyRecording': 'Er is niets opgenomen. Controleer je microfoon en probeer het opnieuw.',
++  'chat.dictation.error.noSpeech': 'Er is geen spraak herkend. Controleer je microfoon en probeer het opnieuw.',
++  'chat.dictation.warning.micSilent': 'Geen geluid van de microfoon. Controleer de microfoon of sluit andere spraakapps.',
+   'chat.snippetAutocomplete.action.addNew': 'Nieuw fragment toevoegen',
+   'chat.snippetAutocomplete.empty': 'Geen fragmenten gevonden',
+   'chat.snippetAutocomplete.footer': '↑↓ navigeren • Enter selecteren • Esc sluiten',
+diff --git a/packages/ui/src/lib/i18n/messages/pl.ts b/packages/ui/src/lib/i18n/messages/pl.ts
+index 96fca0132..a4e804e0c 100644
+--- a/packages/ui/src/lib/i18n/messages/pl.ts
++++ b/packages/ui/src/lib/i18n/messages/pl.ts
+@@ -1560,6 +1560,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': 'Wstaw i wyślij',
+   'chat.dictation.retry': 'Ponów transkrypcję',
+   'chat.dictation.discard': 'Odrzuć nagranie',
++  'chat.dictation.error.emptyRecording': 'Nic nie zostało nagrane. Sprawdź mikrofon i spróbuj ponownie.',
++  'chat.dictation.error.noSpeech': 'Nie rozpoznano żadnej mowy. Sprawdź mikrofon i spróbuj ponownie.',
++  'chat.dictation.warning.micSilent': 'Brak dźwięku z mikrofonu. Sprawdź mikrofon lub zamknij inne aplikacje głosowe.',
+   'chat.snippetAutocomplete.action.addNew': 'Dodaj nowy fragment',
+   'chat.snippetAutocomplete.empty': 'Nie znaleziono fragmentów',
+   'chat.snippetAutocomplete.footer': '↑↓ nawigacja • Enter wybierz • Esc zamknij',
+diff --git a/packages/ui/src/lib/i18n/messages/pt-BR.ts b/packages/ui/src/lib/i18n/messages/pt-BR.ts
+index d54d8492a..12a27699b 100644
+--- a/packages/ui/src/lib/i18n/messages/pt-BR.ts
++++ b/packages/ui/src/lib/i18n/messages/pt-BR.ts
+@@ -2021,6 +2021,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': 'Inserir e enviar',
+   'chat.dictation.retry': 'Tentar transcrever novamente',
+   'chat.dictation.discard': 'Descartar gravação',
++  'chat.dictation.error.emptyRecording': 'Nada foi gravado. Verifique o microfone e tente novamente.',
++  'chat.dictation.error.noSpeech': 'Nenhuma fala foi transcrita. Verifique o microfone e tente novamente.',
++  'chat.dictation.warning.micSilent': 'O microfone não está captando som. Verifique o microfone ou feche outros apps de voz.',
+   'chat.history.loadOlder': 'Carregar mensagens anteriores',
+   "chat.appLink.confirm.title": "Abrir este link em outro aplicativo?",
+   "chat.appLink.confirm.description": "Este link do chat usa o protocolo {scheme} e será aberto em outro aplicativo.",
+diff --git a/packages/ui/src/lib/i18n/messages/tr.ts b/packages/ui/src/lib/i18n/messages/tr.ts
+index 2c60885fc..3e7862301 100644
+--- a/packages/ui/src/lib/i18n/messages/tr.ts
++++ b/packages/ui/src/lib/i18n/messages/tr.ts
+@@ -2624,6 +2624,9 @@ export const dict = {
+   'chat.dictation.insertAndSend': 'Ekle ve gönder',
+   'chat.dictation.retry': 'Yazıya dökmeyi yeniden dene',
+   'chat.dictation.discard': 'Kaydı iptal et',
++  'chat.dictation.error.emptyRecording': 'Hiçbir şey kaydedilmedi. Mikrofonunuzu kontrol edip tekrar deneyin.',
++  'chat.dictation.error.noSpeech': 'Hiç konuşma yazıya dökülmedi. Mikrofonunuzu kontrol edip tekrar deneyin.',
++  'chat.dictation.warning.micSilent': 'Mikrofondan ses gelmiyor. Mikrofonu kontrol edin veya diğer ses uygulamalarını kapatın.',
+   'chat.snippetAutocomplete.action.addNew': 'Yeni snippet ekle',
+   'chat.snippetAutocomplete.empty': 'Snippet bulunamadı',
+   'chat.snippetAutocomplete.footer': '↑↓ gezin • Enter seç • Esc kapat',
+diff --git a/packages/ui/src/lib/i18n/messages/uk.ts b/packages/ui/src/lib/i18n/messages/uk.ts
+index e14b068ac..8f1af7705 100644
+--- a/packages/ui/src/lib/i18n/messages/uk.ts
++++ b/packages/ui/src/lib/i18n/messages/uk.ts
+@@ -2021,6 +2021,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': 'Вставити й надіслати',
+   'chat.dictation.retry': 'Повторити розшифровку',
+   'chat.dictation.discard': 'Відхилити запис',
++  'chat.dictation.error.emptyRecording': 'Нічого не записано. Перевірте мікрофон і спробуйте ще раз.',
++  'chat.dictation.error.noSpeech': 'Мовлення не розпізнано. Перевірте мікрофон і спробуйте ще раз.',
++  'chat.dictation.warning.micSilent': 'Мікрофон не передає звуку. Перевірте мікрофон або закрийте інші голосові застосунки.',
+   'chat.history.loadOlder': 'Завантажити ще',
+   "chat.appLink.confirm.title": "Відкрити це посилання в іншій програмі?",
+   "chat.appLink.confirm.description": "Це посилання з чату використовує протокол {scheme} і буде відкрито в іншій програмі.",
+diff --git a/packages/ui/src/lib/i18n/messages/zh-CN.ts b/packages/ui/src/lib/i18n/messages/zh-CN.ts
+index 8dc7e3967..7c54d7cca 100644
+--- a/packages/ui/src/lib/i18n/messages/zh-CN.ts
++++ b/packages/ui/src/lib/i18n/messages/zh-CN.ts
+@@ -2761,6 +2761,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': '插入并发送',
+   'chat.dictation.retry': '重试转写',
+   'chat.dictation.discard': '放弃录音',
++  'chat.dictation.error.emptyRecording': '没有录到任何内容。请检查麦克风后重试。',
++  'chat.dictation.error.noSpeech': '没有转写出任何语音。请检查麦克风后重试。',
++  'chat.dictation.warning.micSilent': '麦克风没有声音。请检查麦克风，或关闭其他语音应用。',
+   'chat.snippetAutocomplete.action.addNew': '新建代码片段',
+   'chat.snippetAutocomplete.empty': '未找到代码片段',
+   'chat.snippetAutocomplete.footer': '↑↓ 导航 • Enter 选择 • Esc 关闭',
+diff --git a/packages/ui/src/lib/i18n/messages/zh-TW.ts b/packages/ui/src/lib/i18n/messages/zh-TW.ts
+index db6a2c452..a0bcdcd96 100644
+--- a/packages/ui/src/lib/i18n/messages/zh-TW.ts
++++ b/packages/ui/src/lib/i18n/messages/zh-TW.ts
+@@ -2772,6 +2772,9 @@ export const dict: Record<I18nKey, string> = {
+   'chat.dictation.insertAndSend': '插入並傳送',
+   'chat.dictation.retry': '重試轉寫',
+   'chat.dictation.discard': '放棄錄音',
++  'chat.dictation.error.emptyRecording': '沒有錄到任何內容。請檢查麥克風後再試一次。',
++  'chat.dictation.error.noSpeech': '沒有轉寫出任何語音。請檢查麥克風後再試一次。',
++  'chat.dictation.warning.micSilent': '麥克風沒有聲音。請檢查麥克風，或關閉其他語音應用程式。',
+   'chat.snippetAutocomplete.action.addNew': '新建程式片段',
+   'chat.snippetAutocomplete.empty': '未找到程式片段',
+   'chat.snippetAutocomplete.footer': '↑↓ 導航 • Enter 選擇 • Esc 關閉',
