@@ -1,29 +1,37 @@
 diff --git a/packages/web/server/lib/gitea/DOCUMENTATION.md b/packages/web/server/lib/gitea/DOCUMENTATION.md
-index 6f37c6484..e4bdda6ef 100644
+index 6f37c6484..aac33b6de 100644
 --- a/packages/web/server/lib/gitea/DOCUMENTATION.md
 +++ b/packages/web/server/lib/gitea/DOCUMENTATION.md
-@@ -47,6 +47,7 @@ The standard table's `/issues/update` edits an issue's title and body (`PATCH /i
+@@ -46,7 +46,8 @@ The standard table's `/issues/update` edits an issue's title and body (`PATCH /i
+ - `/issues/assignees` sets the whole assignee set by login (`PATCH /repos/{o}/{r}/issues/{n}`), resolving each candidate id through the issue's current assignees, then, only for an id not among them, the repository's assignable people; a login the repository does not accept is a 422 (record kind `issue-assignees`; the digest carries `assignees`). Reconciliation reads the assignees back, an exact match is `succeeded`, anything else `outcome-unknown`. Gitea answers no assignees as `null`, read as an empty set; a missing field stays unknown. Issue reads carry no `writeAccess`: the repository's `permissions.push` grades the Code unit, while Gitea checks the Issues unit for assignees, so neither answer tells whether this account may assign.
  - Assignee candidates are the repository's assignable people (`GET /repos/{o}/{r}/assignees`), which on an owner-only repository still names the owner while the collaborator list is empty. That endpoint answers everyone in one response and ignores `page` and `limit`, so it is read once, never page by page. `/references/reviewers?role=assignee` selects that list; the default role keeps the collaborators. Both map through `mapGiteaUser` and answer numeric ids.
  - `head.label` is the bare branch name even for a fork's branch, so `headLabel` is built as `owner:branch` from `head.repo`, the form the worktree flow reads an owner from.
- - Capabilities off: review threads (no reply or resolve API), uploads (attachments are served to a browser session), stacks, the reference picker.
-+- A folder whose remote repository was deleted or renamed reads as having no repository, not as a failed read: the across-repository search skips that remote on 404/410, and the folder's single lookup answers `SOURCE_CONTROL_NO_REPOSITORY` with 404, since a missing target is not a stale one.
+-- Capabilities off: review threads (no reply or resolve API), uploads (attachments are served to a browser session), stacks, the reference picker.
++- Capabilities off: review threads (no reply or resolve API), uploads (attachments are served to a browser session), stacks. The reference picker is on for the search across a folder's repositories only (`referencesAcross`); `referenceSearch` and `referenceDetail` stay off.
++- A read that names its remote, as every bound read does with the folder's primary remote, treats a repository that answers 404 or 410 as missing: Gitea answers 404 both for a deleted repository and for one the token cannot see. With no repository left the read fails with `SOURCE_CONTROL_NO_REPOSITORY` and status 404, which the across-repository search reports as `no-repo`. A read without a remote still fails on the first remote that answers 404, so it never moves to another remote's repository. A renamed repository answers its old path with a redirect, which the client refuses, so that folder reads as `error`.
  
  ## Enterprise mode
  
-@@ -186,3 +187,13 @@ A comment or a review write leaves nothing the sender can read back by id: Gitea
+@@ -186,3 +187,19 @@ A comment or a review write leaves nothing the sender can read back by id: Gitea
  A review is a `PENDING` review; only its author reads it, and `/pr/review` submits it with the verdict. Comments sit on one line of one side (`new_position` or `old_position`): Gitea has no range and no comment on a whole file, so `reviewDraftFileComments` is off, and it has no replies or resolving, so threads read `canReply: false, canResolve: false`. Adding a comment is the same `POST /reviews` with `event: PENDING`, since the API has no route to add to a pending review, and a review comment is edited and removed through the issue comment routes; releases that answer those with an empty 204 and change nothing are reported as such. A verdict on a draft begun on an older commit is refused, and the draft still goes out as a comment. None of this has been run against a live instance yet.
  
  `/pr/comment/update|delete` and `/issues/comment/update|delete` edit and remove a comment through `PATCH`/`DELETE /issues/comments/{id}` (kinds `change-request-comment-update|delete`, `issue-comment-update|delete`; a pull request comment is an issue comment here). Both read the comment first and refuse one whose address is not the target: Gitea answers the HTML URL in `issue_url`, and leaves it empty on a pull request comment, where `pull_request_url` names the pull request instead, so both are read as `<origin>/<owner>/<name>/(issues|pulls)/<number>`. A comment carries `canUpdate`/`canDelete`, true only when its author is the connected account. An edit must read back exactly; a delete is `succeeded` when the comment reads 404, and a comment still readable right after a 2xx delete stays `outcome-unknown` rather than failed, since a stale read and a lost write look the same.
 +
 +## Across-repository reference search
 +
-+The reference picker can search every repository under a project folder. Gitea has no search that names a set of repositories, so a page is built by reading the newest page of each folder's repository and merging them by activity. That bounds a page to four pages per repository, 200 items at Gitea's 50-item cap; deeper pages stop there rather than pretend the folder holds nothing older. Pages are cached briefly, so paging does not read every repository again for each page.
++The reference picker can search every repository under a project folder. Gitea has no search that names a set of repositories, so a page is built by reading the first pages of each folder's repository and merging them in the order Gitea sorted them. A folder is read page by page until it has kept as many rows as the window's end needs, or has no more pages, or has read four pages. Pages can keep fewer rows than Gitea sent (the merged filter, the review-requested search across an owner), so the page count follows kept rows. A folder that reached four pages with more left ends the merged list at its last read row: anything after that point could be out of order, so the list stops there and `hasMore` turns false. A capped folder that kept no rows adds nothing and asks for no further page: no later cursor reads past its fourth page. Pages are cached for 30 seconds, so paging does not read every repository again for each page; the first page (no cursor) always reads fresh, so the board's Refresh, which starts over without one, never answers from that cache. A row that moved from one cached page onto the next fresh one appears once.
 +
-+A pull request read through Gitea's issue search carries no head or base, so only the items that land on the page are read as pull requests before they are mapped. A repository with no remote on the instance is reported as `no-repo`, a folder whose binding changed as `invalid-context`, and a gone account as `disconnected`, the same statuses the GitHub search answers.
++A pull request read through Gitea's issue search carries no head or base, so only the items that land on the page are read as pull requests before they are mapped, from the repository whose list named them: resolving the folder again could land on the fork when the parent stops answering, and the fork's pull request with that number is another one. A repository with no remote on the instance is reported as `no-repo`, a folder whose binding changed as `invalid-context`, and a gone account as `disconnected`, the same statuses the GitHub search answers.
 +
 +The cursor is an offset into a result set plus a hash of the scope that set was read for. The scope changes when a folder's binding, the kind, filters or the query do; the cursor is then not an offset into what this request would read, so the request starts again instead of showing a shifted window.
 +
-+A single-item lookup accepts `#12` or `12` (a bare number reads every asked repository), or a link to an item on the instance; anything else is a text search. A folder whose remote repository was deleted or renamed reads as having no repository, not as a failed read: the search skips that remote on 404/410, and the folder's single lookup answers `SOURCE_CONTROL_NO_REPOSITORY` with 404, since a missing target is not a stale one.
++A single-item lookup accepts `#12` or `12` (a bare number reads every asked repository), or a link to an item on the instance; anything else is a text search.
++
++A read that fails inside one folder, its list pages or a pull request's detail, marks that folder `error` (or `disconnected` on 401) and drops its rows; the other folders still answer. The rows it read before failing keep their places unshown, so the cursor still counts them, the other folders' rows do not shift under the offset, and the window can show fewer than 30 items, and `hasMore` counts them too, so the other folders' later rows stay reachable. A pull request that reads 404 or 410 has moved away and only its row is dropped.
++
++### Why the merge sorts by the field Gitea sorted by
++
++Each candidate page says which field its list is ordered by (`sortedBy`). The repository issue list and the issue search return newest-created first and accept no sort, while the plain pull request list is read with `sort=recentupdate`. Merging by `updated_at` across lists that Gitea ordered by `created_at` puts a recently updated old item on a later page, so it shows twice or never as the window grows; merging by the list's own field keeps every item in exactly one window.
 diff --git a/packages/web/server/lib/gitea/descriptor.ts b/packages/web/server/lib/gitea/descriptor.ts
 index 12c9f27f7..27a716ab7 100644
 --- a/packages/web/server/lib/gitea/descriptor.ts
@@ -105,10 +113,10 @@ index e98ba199c..e15948ffd 100644
      head,
    };
 diff --git a/packages/web/server/lib/gitea/provider.test.js b/packages/web/server/lib/gitea/provider.test.js
-index ee23730a0..2b64876d7 100644
+index ee23730a0..fa154c0bb 100644
 --- a/packages/web/server/lib/gitea/provider.test.js
 +++ b/packages/web/server/lib/gitea/provider.test.js
-@@ -530,12 +530,99 @@ describe('Gitea behind the route shell', () => {
+@@ -530,12 +530,127 @@ describe('Gitea behind the route shell', () => {
        ['post', '/api/source-control/gitea/pr/thread/reply'],
        ['post', '/api/source-control/gitea/pr/thread/resolve'],
        ['get', '/api/source-control/gitea/uploads/0123456789abcdef0123456789abcdef/a.png'],
@@ -175,6 +183,34 @@ index ee23730a0..2b64876d7 100644
 +    expect(paths).toEqual(expect.arrayContaining(['GET /api/v1/repos/bob/app/issues']));
 +  });
 +
++  it('reads a searched pull request from the repository that listed it', async () => {
++    let parentReads = 0;
++    const listed = { ...fixtures.issue, number: 1, title: 'Add feature', html_url: `${ORIGIN}/alice/app/pulls/1`, pull_request: { merged: false } };
++    const { app, impl } = await appWith(forkNetworkRoutes({
++      // The parent resolves for the search and then stops answering.
++      'GET /repositories/1': () => (parentReads++ === 0 ? fixtures.upstreamRepo : new Response('{}', { status: 500 })),
++      'GET /repos/alice/app/issues': [listed],
++      'GET /repos/bob/app/pulls/1': { ...fixtures.forkPull, title: 'Fork pull request', html_url: `${ORIGIN}/bob/app/pulls/1` },
++    }));
++    await impl.auth.connectToken({ instance: ORIGIN, token: 'pat-1' });
++    const accountId = await impl.auth.readCurrentAccountId({ instance: ORIGIN });
++    parentReads = 0;
++
++    const response = await request(app).post('/api/source-control/gitea/references/across').send({
++      contexts: [{
++        directory: '/repo', repositoryId: 'repo-1', provider: 'gitea', instance: ORIGIN,
++        accountId, bindingRevision: 1, primaryRemote: 'origin',
++      }],
++      kind: 'pull',
++      query: 'feature',
++    });
++
++    expect(response.status).toBe(200);
++    expect(response.body.items).toEqual([expect.objectContaining({
++      number: 1, title: 'Add feature', sourceRepo: { owner: 'alice', repo: 'app', source: 'origin' },
++    })]);
++  });
++
 +  it('reports a folder whose token was refused and writes the account off', async () => {
 +    const { app, impl, events } = await appWith(forkNetworkRoutes({
 +      'GET /repos/bob/app/issues': () => new Response(JSON.stringify({ message: 'invalid token' }), { status: 401 }),
@@ -210,7 +246,7 @@ index ee23730a0..2b64876d7 100644
  });
  
 diff --git a/packages/web/server/lib/gitea/provider.ts b/packages/web/server/lib/gitea/provider.ts
-index 82b1e029b..2c218b46c 100644
+index 82b1e029b..aadbff45c 100644
 --- a/packages/web/server/lib/gitea/provider.ts
 +++ b/packages/web/server/lib/gitea/provider.ts
 @@ -5,14 +5,16 @@ import { classifyGiteaFailure, createGiteaClient } from './client.js';
@@ -218,7 +254,7 @@ index 82b1e029b..2c218b46c 100644
  import { createGtCli } from './gt-cli.js';
  import { createGiteaResourceService } from './resources.js';
 +import { readReferencesAcross, readReferencesAcrossRequest } from './references-across.js';
-+import type { FolderFailure, ReferenceService, TrustedContext } from './references-across.js';
++import type { FolderFailure, TrustedContext } from './references-across.js';
  import { normalizeSshUrl, parseSshUrl } from '../source-control/ssh-url.js';
  import { isForgejoVersion, probeGiteaVersion, verifyGiteaToken } from './verify.js';
  import type { PatAccountAuthOptions } from '../source-control/pat-account-auth.js';
@@ -232,18 +268,7 @@ index 82b1e029b..2c218b46c 100644
  import type { BindingMutationTarget } from '../source-control/binding-service-contracts.js';
  import type { GiteaFetch } from './client.js';
  import type { GiteaResourceOptions } from './resources.js';
-@@ -289,7 +291,9 @@ export function createGiteaFamilyProvider(build: GiteaFamilyProviderOptions) {
-     if (resolveRepos) options.resolveRepos = resolveRepos;
-     const service = createResourceService(options);
-     const identity = identityFor(session.instance, session.accountId);
--    const methods: Record<string, (...args: never[]) => Promise<object>> = service;
-+    // SAFETY: every member of the resource service is an async method.
-+    const methods: Record<string, (...args: never[]) => Promise<object>> =
-+      service as Record<string, (...args: never[]) => Promise<object>>;
-     for (const method of Object.keys(methods)) {
-       const operation = methods[method];
-       if (!(operation instanceof Function)) continue;
-@@ -341,6 +345,41 @@ export function createGiteaFamilyProvider(build: GiteaFamilyProviderOptions) {
+@@ -341,6 +343,34 @@ export function createGiteaFamilyProvider(build: GiteaFamilyProviderOptions) {
        readChangeRequestFile: ({ session, directory, number, sourceRepo, remote, path, previousPath, status, binary, linked }: PatchRead & Pick<Parameters<Service['changeRequestFileContents']>[2], 'path' | 'previousPath' | 'status' | 'binary'>) => serviceFor(session)
          .changeRequestFileContents(directory, number, { project: projectSelector(sourceRepo), remote, path, previousPath, status, binary, linked }),
        liveSummaries: ({ session, refs, issueRefs }: { session: ProviderSession } & Parameters<Service['liveSummaries']>[0]) => serviceFor(session).liveSummaries({ refs, issueRefs }),
@@ -255,23 +280,16 @@ index 82b1e029b..2c218b46c 100644
 +        if (!input) {
 +          throw Object.assign(new Error('Invalid references request; at most 100 unique contexts are allowed'), { status: 400 });
 +        }
-+        // SAFETY: the across reader answers the provider's plain-object result.
 +        return readReferencesAcross({
 +          input,
 +          providerId: descriptor.id,
-+          validateReadContext: async (context) => {
-+            // SAFETY: the across reader hands the validator the request's own read context.
-+            const trusted = await validateReadContext(context as ReadContextRequest);
-+            if (!trusted) throw Object.assign(new Error('The read context is not valid'), { status: 400 });
-+            return trusted;
-+          },
++          validateReadContext,
 +          resolveService: async (trusted: TrustedContext) => {
 +            const session = await accounts.auth.resolveAccount({
 +              instance: String(trusted.instance ?? ''),
 +              accountId: String(trusted.accountId ?? ''),
 +            });
-+            // SAFETY: the resource service implements the reference reads this provider publishes.
-+            return serviceFor(session) as ReferenceService;
++            return serviceFor(session);
 +          },
 +          onFolderFailure: async (error: FolderFailure, identity: TrustedContext) => {
 +            const status = error?.status ?? error?.response?.status;
@@ -280,22 +298,135 @@ index 82b1e029b..2c218b46c 100644
 +            if (!account?.accountId || !account.instance) return;
 +            await accounts.auth.invalidateAccount({ instance: account.instance, accountId: account.accountId });
 +          },
-+        }) as Promise<object>;
++        });
 +      },
        readChangeRequestHead: async ({ session, directory, remote, number }: NumberedRead) => {
          const { request, headProject } = await serviceFor(session).findChangeRequest(directory, number, null, remote);
          const headSha = String(request.headSha || '').toLowerCase();
+diff --git a/packages/web/server/lib/gitea/reference-reads.ts b/packages/web/server/lib/gitea/reference-reads.ts
+new file mode 100644
+index 000000000..18be70138
+--- /dev/null
++++ b/packages/web/server/lib/gitea/reference-reads.ts
+@@ -0,0 +1,107 @@
++import { isPlainObject } from '../shared/guards.js';
++import type { JsonObject, JsonValue } from '../shared/json-values.js';
++import type { GiteaQuery, createGiteaClient } from './client.js';
++import type { GiteaProject } from './mappers.js';
++
++type Remote = string | null | undefined;
++type Repo = { raw: JsonObject & { id: number }; project: GiteaProject };
++type Failure = { status?: unknown; response?: { status?: unknown } };
++
++type ReferenceCandidateOptions = {
++  kind?: 'issue' | 'pull';
++  state?: 'open' | 'closed' | 'merged' | 'all' | 'unanswered';
++  people?: 'any' | 'assigned' | 'created' | 'reviewRequested';
++  query?: string;
++  page?: number;
++  remote?: Remote;
++};
++
++type ReferenceItemOptions = { kind?: 'issue' | 'pull'; number: number; remote?: Remote };
++
++interface ReferenceReadDeps {
++  client: ReturnType<typeof createGiteaClient>;
++  network(directory: string, selector: null, remote: Remote): Promise<{ primary: Repo; targets: [Repo, ...Repo[]] }>;
++  readCurrentLogin(): Promise<string>;
++  repoPath(repo: Pick<GiteaProject, 'owner' | 'name'>): string;
++  pageLimit: number;
++}
++
++interface ListStates { [state: string]: string | undefined }
++export const LIST_STATES: ListStates = { open: 'open', closed: 'closed', merged: 'closed', all: 'all' };
++
++const isObject = (value: JsonValue): value is JsonObject => isPlainObject(value);
++const hasFailureFields = (value: unknown): value is Failure => value != null && typeof value === 'object';
++const isGone = (error: Failure) => {
++  const status = error.status ?? error.response?.status;
++  return status === 404 || status === 410;
++};
++
++export const readUnlessGone = async <T>(read: Promise<T>, skipGone = true): Promise<T | null> => {
++  try {
++    return await read;
++  } catch (error) {
++    if (skipGone && hasFailureFields(error) && isGone(error)) return null;
++    throw error;
++  }
++};
++
++export const noRepository = (providerLabel: string) => Object.assign(
++  new Error(`No ${providerLabel} repository found for the repository remotes`),
++  { code: 'SOURCE_CONTROL_NO_REPOSITORY', status: 404 },
++);
++
++export const createReferenceReads = ({ client, network, readCurrentLogin, repoPath, pageLimit }: ReferenceReadDeps) => ({
++  async listReferenceCandidates(directory: string, options: ReferenceCandidateOptions = {}) {
++    const page = options.page ?? 1;
++    const { primary, targets } = await network(directory, null, options.remote);
++    const target = options.kind === 'issue' ? primary : targets.at(-1) ?? primary;
++    const repo = target.project;
++    const state: string = (options.state && LIST_STATES[options.state]) ?? 'open';
++    if (options.kind === 'issue') {
++      const query: GiteaQuery = { type: 'issues', state, q: options.query };
++      if (options.people === 'created') query.created_by = await readCurrentLogin();
++      if (options.people === 'assigned') query.assigned_by = await readCurrentLogin();
++      const result = await client.page(`${repoPath(repo)}/issues`, query, { page, limit: pageLimit });
++      return {
++        repo,
++        items: result.items.filter((raw): raw is JsonObject => isObject(raw) && raw.pull_request == null),
++        hasMore: result.hasMore,
++        sortedBy: 'created_at' as const,
++      };
++    }
++    if (options.people === 'any' && !options.query && options.state !== 'merged') {
++      const result = await client.page(`${repoPath(repo)}/pulls`, { state, sort: 'recentupdate' }, { page, limit: pageLimit });
++      return { repo, items: result.items.filter(isObject), hasMore: result.hasMore, sortedBy: 'updated_at' as const };
++    }
++    let result: { items: JsonValue[]; hasMore: boolean };
++    if (options.people === 'reviewRequested') {
++      result = await client.page('/repos/issues/search', {
++        type: 'pulls', state, q: options.query, owner: repo.owner, review_requested: true,
++      }, { page, limit: pageLimit });
++      result.items = result.items.filter((item) => isPlainObject(item) && isPlainObject(item.repository)
++        && Number(item.repository.id) === target.raw.id);
++    } else {
++      const query: GiteaQuery = { type: 'pulls', state, q: options.query };
++      if (options.people === 'created') query.created_by = await readCurrentLogin();
++      if (options.people === 'assigned') query.assigned_by = await readCurrentLogin();
++      result = await client.page(`${repoPath(repo)}/issues`, query, { page, limit: pageLimit });
++      result.items = result.items.filter((raw) => isPlainObject(raw) && raw.pull_request != null);
++    }
++    const items = result.items.filter((raw): raw is JsonObject => isObject(raw)
++      && (options.state !== 'merged' || (isPlainObject(raw.pull_request) && raw.pull_request.merged === true)));
++    return { repo, items, hasMore: result.hasMore, sortedBy: 'created_at' as const, needsDetail: true };
++  },
++
++  async readPullDetail(repo: Pick<GiteaProject, 'owner' | 'name'>, number: number) {
++    const raw = await client.get(`${repoPath(repo)}/pulls/${number}`);
++    if (!isPlainObject(raw)) throw new Error('The server returned an invalid pull request');
++    return raw;
++  },
++
++  async readReferenceItem(directory: string, options: ReferenceItemOptions) {
++    const { primary, targets } = await network(directory, null, options.remote);
++    const target = options.kind === 'issue' ? primary : targets.at(-1) ?? primary;
++    const path = options.kind === 'issue' ? 'issues' : 'pulls';
++    return { repo: target.project, item: await readUnlessGone(client.get(`${repoPath(target.project)}/${path}/${options.number}`)) };
++  },
++});
 diff --git a/packages/web/server/lib/gitea/references-across.test.ts b/packages/web/server/lib/gitea/references-across.test.ts
 new file mode 100644
-index 000000000..a144971ce
+index 000000000..59843567d
 --- /dev/null
 +++ b/packages/web/server/lib/gitea/references-across.test.ts
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,789 @@
 +import { beforeEach, describe, expect, it, vi } from 'vitest';
 +import {
 +  issueReference, pullReference, readReferencesAcross, readReferencesAcrossRequest, resetReferencePageCache,
 +} from './references-across.js';
-+import type { FolderFailure, ReferenceService, TrustedContext } from './references-across.js';
++import type { FolderFailure, ReferenceService, SortField, TrustedContext } from './references-across.js';
 +import type { JsonValue } from '../shared/json-values.js';
 +
 +const ORIGIN = 'https://gitea.example.com';
@@ -355,7 +486,7 @@ index 000000000..a144971ce
 +};
 +
 +/** One page of a folder's repository, given per page number. */
-+type CandidatePage = { items: RawIssueFields[]; hasMore: boolean; needsDetail?: boolean | undefined };
++type CandidatePage = { items: RawIssueFields[]; hasMore: boolean; needsDetail?: boolean | undefined; sortedBy?: SortField };
 +
 +type ServiceOptions = {
 +  repo?: FixtureRepo;
@@ -436,7 +567,7 @@ index 000000000..a144971ce
 +const serviceWith = (pages: Record<number, CandidatePage>, { repo = REPO, detail, item }: ServiceOptions = {}): MockedService => ({
 +  listReferenceCandidates: vi.fn(async (_directory: string, options: Parameters<ReferenceService['listReferenceCandidates']>[1]) => {
 +    const page = pages[options.page] ?? { items: [], hasMore: false };
-+    return { repo, items: page.items, hasMore: page.hasMore, needsDetail: page.needsDetail };
++    return { repo, items: page.items, hasMore: page.hasMore, sortedBy: page.sortedBy ?? 'updated_at', needsDetail: page.needsDetail };
 +  }),
 +  readPullDetail: vi.fn(async (_directory: string, number: number) => {
 +    if (!detail) throw new Error('this fixture has no pull request detail');
@@ -659,7 +790,7 @@ index 000000000..a144971ce
 +  });
 +
 +  it('keeps reading a folder until the window is covered, and stops at the per-folder cap', async () => {
-+    const items = (from: number, to: number) => Array.from({ length: to - from }, (_value, index) => rawIssue(from + index, '2026-10-01T00:00:00Z'));
++    const items = (from: number, to: number) => Array.from({ length: to - from }, (_value, index) => rawIssue(201 - from - index, '2026-10-01T00:00:00Z'));
 +    const pages = {
 +      1: { items: items(1, 51), hasMore: true },
 +      2: { items: items(51, 101), hasMore: true },
@@ -686,17 +817,88 @@ index 000000000..a144971ce
 +    expect(fourth).toMatchObject({ total: 150, hasMore: true });
 +    expect(cursorOffset(fourth.cursor)).toBe(120);
 +    const fifth = await read(fourth.cursor);
-+    expect(fifth).toMatchObject({ total: 200, hasMore: true });
++    expect(fifth).toMatchObject({ total: 150, hasMore: true });
 +    expect(cursorOffset(fifth.cursor)).toBe(150);
-+    expect(service.listReferenceCandidates.mock.calls.map((call) => call[1].page)).toEqual([1, 2, 3, 4]);
++    expect(service.listReferenceCandidates.mock.calls.map((call) => call[1].page)).toEqual([1, 2, 3]);
 +    const sixth = await read(fifth.cursor);
 +    expect(sixth).toMatchObject({ total: 200, hasMore: true });
 +    expect(cursorOffset(sixth.cursor)).toBe(180);
++    expect(service.listReferenceCandidates.mock.calls.map((call) => call[1].page)).toEqual([1, 2, 3, 4]);
 +    // The cap holds: page 4 is the deepest page read, and the search ends there.
 +    const last = await read(sixth.cursor);
 +    expect(last.items).toHaveLength(20);
 +    expect(last).toMatchObject({ total: 200, cursor: null, hasMore: false });
 +    expect(service.listReferenceCandidates.mock.calls.map((call) => call[1].page)).toEqual([1, 2, 3, 4]);
++  });
++
++  it('shows every item once across pages of a list the server sorts by creation', async () => {
++    const created = (number: number) => `2026-09-01T00:${String(Math.floor(number / 60)).padStart(2, '0')}:${String(number % 60).padStart(2, '0')}Z`;
++    const issue = (number: number) => rawIssue(number, number === 1 ? '2026-10-30T00:00:00Z' : created(number), { created_at: created(number) });
++    const newestFirst = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_value, index) => issue(from - index));
++    const service = serviceWith({
++      1: { items: newestFirst(60, 11), hasMore: true, sortedBy: 'created_at' },
++      2: { items: newestFirst(10, 1), hasMore: false, sortedBy: 'created_at' },
++    });
++    const input = request([context('/a')]);
++    const shown: number[] = [];
++    let cursor: string | null = null;
++    do {
++      const page: ReferencesPage = await readReferencesAcross({
++        input: { ...input, cursor }, providerId: 'gitea', validateReadContext: healthy, resolveService: async () => service,
++      });
++      shown.push(...page.items.map((row) => Number(rowOf(row).number)));
++      cursor = page.cursor;
++    } while (cursor);
++
++    expect(shown).toEqual(Array.from({ length: 60 }, (_value, index) => 60 - index));
++  });
++
++  it('reads past pages the server filtered down, and ends the list where a capped folder stops', async () => {
++    const day = (value: number) => `2026-10-${String(value).padStart(2, '0')}T12:00:00Z`;
++    const filtered = (page: number) => Array.from({ length: 5 }, (_value, index) => {
++      const step = (page - 1) * 5 + index;
++      return rawIssue(20 - step, day(28 - step));
++    });
++    const services = {
++      '/a': serviceWith({ 1: { items: filtered(1), hasMore: true }, 2: { items: filtered(2), hasMore: true }, 3: { items: filtered(3), hasMore: true }, 4: { items: filtered(4), hasMore: true } }),
++      '/b': serviceWith({ 1: { items: Array.from({ length: 30 }, (_value, index) => rawIssue(130 - index, day(30 - index))), hasMore: false } }),
++    };
++    const input = request([context('/a'), context('/b')]);
++    const read = (cursor: string | null): Promise<ReferencesPage> => readReferencesAcross({
++      input: { ...input, cursor }, providerId: 'gitea', validateReadContext: healthy, resolveService: async (trusted) => serviceFor(services, trusted),
++    });
++
++    const first = await read(null);
++    expect(first.items).toHaveLength(30);
++    expect(first.hasMore).toBe(true);
++    expect(services['/a'].listReferenceCandidates.mock.calls.map((call) => call[1].page)).toEqual([1, 2, 3, 4]);
++    const second = await read(first.cursor);
++    expect(second.items).toHaveLength(12);
++    expect(second).toMatchObject({ cursor: null, hasMore: false });
++    const shown = [...first.items, ...second.items].map((row) => rowOf(row));
++    expect(shown.filter((row) => row.directory === '/a')).toHaveLength(20);
++    expect(shown.at(-1)).toMatchObject({ number: 1, directory: '/a' });
++  });
++
++  it('shows an item once when it moved from one read page onto the next', async () => {
++    const issue = (number: number) => rawIssue(number, `2026-09-01T00:${String(Math.floor(number / 60)).padStart(2, '0')}:${String(number % 60).padStart(2, '0')}Z`);
++    const newestFirst = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_value, index) => issue(from - index));
++    const service = serviceWith({
++      1: { items: newestFirst(70, 21), hasMore: true },
++      2: { items: newestFirst(21, 1), hasMore: false },
++    });
++    const input = request([context('/a')]);
++    const shown: number[] = [];
++    let cursor: string | null = null;
++    do {
++      const page: ReferencesPage = await readReferencesAcross({
++        input: { ...input, cursor }, providerId: 'gitea', validateReadContext: healthy, resolveService: async () => service,
++      });
++      shown.push(...page.items.map((row) => Number(rowOf(row).number)));
++      cursor = page.cursor;
++    } while (cursor);
++
++    expect(shown).toEqual(Array.from({ length: 70 }, (_value, index) => 70 - index));
 +  });
 +
 +  it('starts again when the cursor was built for another scope', async () => {
@@ -720,7 +922,7 @@ index 000000000..a144971ce
 +  it('keys a cached page by the binding it was read under', async () => {
 +    let repo: FixtureRepo = { id: '1', owner: 'acme', name: 'alpha', url: `${ORIGIN}/acme/alpha` };
 +    const service: MockedService = {
-+      listReferenceCandidates: vi.fn(async () => ({ repo, items: [rawIssue(1, '2026-10-01T00:00:00Z')], hasMore: false })),
++      listReferenceCandidates: vi.fn(async () => ({ repo, items: [rawIssue(1, '2026-10-01T00:00:00Z')], hasMore: false, sortedBy: 'updated_at' as const })),
 +      readPullDetail: vi.fn(),
 +      readReferenceItem: vi.fn(),
 +    };
@@ -737,18 +939,43 @@ index 000000000..a144971ce
 +    expect(rebound.repositories[0]).toMatchObject({ status: 'included', repo: { repo: 'beta' } });
 +  });
 +
-+  it('reads every repository again for a forced page', async () => {
-+    const service = serviceWith({ 1: { items: [rawIssue(1, '2026-10-01T00:00:00Z')], hasMore: false } });
++  it('reads the first page fresh, and a later page from the page cache unless forced', async () => {
++    const service = serviceWith({
++      1: { items: Array.from({ length: 40 }, (_value, index) => rawIssue(index + 1, '2026-10-01T00:00:00Z')), hasMore: false },
++    });
 +    const input = request([context('/a')]);
-+    const read = (refresh: boolean): Promise<ReferencesPage> => readReferencesAcross({
-+      input: { ...input, refresh }, providerId: 'gitea', validateReadContext: healthy, resolveService: async () => service,
++    const read = (cursor: string | null, refresh = false): Promise<ReferencesPage> => readReferencesAcross({
++      input: { ...input, cursor, refresh }, providerId: 'gitea', validateReadContext: healthy, resolveService: async () => service,
 +    });
 +
-+    await read(false);
-+    await read(false);
-+    expect(service.listReferenceCandidates).toHaveBeenCalledTimes(1);
-+    await read(true);
++    // The board's Refresh starts over without a cursor: it must not answer
++    // from the pages the last read cached.
++    const first = await read(null);
++    await read(null);
 +    expect(service.listReferenceCandidates).toHaveBeenCalledTimes(2);
++    await read(first.cursor);
++    expect(service.listReferenceCandidates).toHaveBeenCalledTimes(2);
++    await read(first.cursor, true);
++    expect(service.listReferenceCandidates).toHaveBeenCalledTimes(3);
++  });
++
++  it('ends the list when a capped folder kept no rows', async () => {
++    const empty = { items: [], hasMore: true };
++    const services = {
++      '/a': serviceWith({ 1: empty, 2: empty, 3: empty, 4: empty }),
++      '/b': serviceWith({ 1: { items: Array.from({ length: 10 }, (_value, index) => rawIssue(index + 1, '2026-10-01T00:00:00Z')), hasMore: false } }),
++    };
++    const page: ReferencesPage = await readReferencesAcross({
++      input: request([context('/a'), context('/b')], { kind: 'pull', state: 'merged' }),
++      providerId: 'gitea',
++      validateReadContext: healthy,
++      resolveService: async (trusted) => serviceFor(services, trusted),
++    });
++
++    // No later cursor can read past the fourth page, so asking again would
++    // only repeat this answer.
++    expect(page).toMatchObject({ cursor: null, hasMore: false, total: 10 });
++    expect(services['/a'].listReferenceCandidates.mock.calls.map((call) => call[1].page)).toEqual([1, 2, 3, 4]);
 +  });
 +
 +  it('reports each folder it could not read and still answers the others', async () => {
@@ -764,7 +991,7 @@ index 000000000..a144971ce
 +        if (directory === '/no-repo') throw Object.assign(new Error('no repo'), { code: 'SOURCE_CONTROL_NO_REPOSITORY' });
 +        // A local Git failure carries its exit status as a numeric code.
 +        if (directory === '/broken') throw Object.assign(new Error('git failed'), { code: 128 });
-+        return { repo: REPO, items: [rawIssue(1, '2026-10-01T00:00:00Z')], hasMore: false };
++        return { repo: REPO, items: [rawIssue(1, '2026-10-01T00:00:00Z')], hasMore: false, sortedBy: 'updated_at' as const };
 +      }),
 +      readPullDetail: vi.fn(async () => null),
 +      readReferenceItem: vi.fn(),
@@ -809,6 +1036,7 @@ index 000000000..a144971ce
 +          repo: REPO,
 +          items: Array.from({ length: 50 }, (_value, index) => rawIssue(index + 1, `2026-10-01T00:00:${String(index).padStart(2, '0')}Z`)),
 +          hasMore: true,
++          sortedBy: 'updated_at' as const,
 +        };
 +      }),
 +      readPullDetail: vi.fn(),
@@ -827,6 +1055,38 @@ index 000000000..a144971ce
 +    const second = await read(first.cursor);
 +    expect(second.items).toEqual([]);
 +    expect(second.repositories).toEqual([{ directory: '/a', status: 'error' }]);
++  });
++
++  it('keeps the other folders\' rows in place when a folder fails on a later page', async () => {
++    // Every /a row is newer than every /b row; within a folder, newest first.
++    const at = (day: number, second: number) => `2026-10-${day}T00:00:${String(second).padStart(2, '0')}Z`;
++    const services = {
++      '/a': {
++        listReferenceCandidates: vi.fn(async (_directory: string, options: Parameters<ReferenceService['listReferenceCandidates']>[1]) => {
++          if (options.page === 2) throw new Error('second page failed');
++          return { repo: REPO, items: Array.from({ length: 30 }, (_value, index) => rawIssue(100 - index, at(20, 59 - index))), hasMore: true, sortedBy: 'updated_at' as const };
++        }),
++        readPullDetail: vi.fn(),
++        readReferenceItem: vi.fn(),
++      },
++      '/b': serviceWith({ 1: { items: Array.from({ length: 60 }, (_value, index) => rawIssue(60 - index, at(10, 59 - index))), hasMore: false } }),
++    } satisfies Record<string, MockedService>;
++    const read = (cursor: string | null): Promise<ReferencesPage> => readReferencesAcross({
++      input: { ...request([context('/a'), context('/b')]), cursor },
++      providerId: 'gitea',
++      validateReadContext: healthy,
++      resolveService: async (trusted) => serviceFor(services, trusted),
++    });
++
++    const first = await read(null);
++    expect(first.items.map((row) => rowOf(row).directory)).toEqual(Array(30).fill('/a'));
++    const second = await read(first.cursor);
++    expect(second.repositories[0]).toEqual({ directory: '/a', status: 'error' });
++    // /b's newest rows were never shown, so the next page starts with them.
++    expect(second.items[0]).toMatchObject({ number: 60, directory: '/b' });
++    const third = await read(second.cursor);
++    const shown = [...second.items, ...third.items].map((row) => Number(rowOf(row).number));
++    expect(shown).toEqual(Array.from({ length: 60 }, (_value, index) => 60 - index));
 +  });
 +
 +  it('reads the pull requests that land on the page and drops one that moved away', async () => {
@@ -875,18 +1135,29 @@ index 000000000..a144971ce
 +    expect(page.repositories).toEqual([{ directory: '/a', status: 'disconnected' }]);
 +  });
 +
-+  it('fails the page when a detail read breaks rather than dropping the row', async () => {
-+    const service = serviceWith(
-+      { 1: { items: [rawIssue(1, '2026-10-03T00:00:00Z', { pull_request: { merged: false } })], hasMore: false, needsDetail: true } },
-+      { detail: () => { throw Object.assign(new Error('broken'), { status: 500 }); } },
-+    );
-+
-+    await expect(readReferencesAcross({
-+      input: request([context('/a')], { kind: 'pull' }),
++  it('reports the folder whose detail read breaks and still answers the others', async () => {
++    const time = (number: number) => `2026-10-01T00:${String(Math.floor(number / 60) % 60).padStart(2, '0')}:${String(number % 60).padStart(2, '0')}Z`;
++    const listed = (numbers: number[]) => ({ 1: { items: numbers.map((number) => rawIssue(number, time(number), { pull_request: { merged: false } })), hasMore: false, needsDetail: true } });
++    const broken = serviceWith(listed(Array.from({ length: 20 }, (_value, index) => 140 - index * 2)), { detail: () => { throw Object.assign(new Error('broken'), { status: 500 }); } });
++    const healthyService = serviceWith(listed(Array.from({ length: 25 }, (_value, index) => 141 - index * 2)), { detail: (number) => rawPull(number, time(number)) });
++    const input = request([context('/broken', 'acct-broken'), context('/ok')], { kind: 'pull' });
++    const read = (cursor: string | null): Promise<ReferencesPage> => readReferencesAcross({
++      input: { ...input, cursor },
 +      providerId: 'gitea',
 +      validateReadContext: healthy,
-+      resolveService: async () => service,
-+    })).rejects.toMatchObject({ status: 500 });
++      resolveService: async (trusted) => (trusted.accountId === 'acct-broken' ? broken : healthyService),
++    });
++
++    const first = await read(null);
++    expect(first.repositories).toEqual([
++      { directory: '/broken', status: 'error' },
++      { directory: '/ok', status: 'included', repo: { owner: 'acme', repo: 'app', url: `${ORIGIN}/acme/app` } },
++    ]);
++    expect(first.hasMore).toBe(true);
++    const second = await read(first.cursor);
++    const shown = [...first.items, ...second.items].map((row) => rowOf(row));
++    expect(shown.every((row) => row.directory === '/ok')).toBe(true);
++    expect(shown).toHaveLength(25);
 +  });
 +
 +  it('reads the item a number or a link names', async () => {
@@ -926,6 +1197,9 @@ index 000000000..a144971ce
 +    const text = await read(services, { query: 'crash on start' });
 +    expect(text.items).toEqual([]);
 +    expect(services['/a'].listReferenceCandidates).toHaveBeenCalledTimes(1);
++    // A link with a broken escape is text too, like any other unknown link.
++    await read(services, { query: `${ORIGIN}/acme/%ZZ/issues/12` });
++    expect(services['/a'].listReferenceCandidates).toHaveBeenCalledTimes(2);
 +  });
 +
 +  it('refuses a cursor that is not an offset', async () => {
@@ -939,10 +1213,10 @@ index 000000000..a144971ce
 +});
 diff --git a/packages/web/server/lib/gitea/references-across.ts b/packages/web/server/lib/gitea/references-across.ts
 new file mode 100644
-index 000000000..337b3b7a3
+index 000000000..3f44953a2
 --- /dev/null
 +++ b/packages/web/server/lib/gitea/references-across.ts
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,482 @@
 +import { createHash } from 'node:crypto';
 +import { z } from 'zod';
 +import { isPlainObject, isString } from '../shared/guards.js';
@@ -956,16 +1230,17 @@ index 000000000..337b3b7a3
 +type Lookup = { number: number; host?: string; project?: ProjectRef };
 +type LabelRef = { name: string; color?: string };
 +
++export type SortField = 'created_at' | 'updated_at';
++
 +export type ReferenceService = {
 +  listReferenceCandidates(directory: string, options: {
-+    kind: 'issue' | 'pull'; state: string; people: string; query: string; page: number; remote: string;
-+  }): Promise<{ repo: RepoRef | null; items: JsonObject[]; hasMore: boolean; needsDetail?: boolean }>;
-+  readPullDetail(directory: string, number: number, remote: string): Promise<JsonValue>;
++    kind: 'issue' | 'pull'; state: NonNullable<AcrossRequest['state']>; people: NonNullable<AcrossRequest['people']>; query: string; page: number; remote: string;
++  }): Promise<{ repo: RepoRef | null; items: JsonObject[]; hasMore: boolean; sortedBy: SortField; needsDetail?: boolean }>;
++  readPullDetail(repo: RepoRef, number: number): Promise<JsonValue>;
 +  readReferenceItem(directory: string, options: { kind: 'issue' | 'pull'; number: number; remote: string }): Promise<{ repo: RepoRef | null; item: JsonValue }>;
 +};
 +
 +const PAGE_SIZE = 30;
-+const REPO_PAGE_LIMIT = 50;
 +const MAX_PAGES_PER_REPO = 4;
 +const ACROSS_CONCURRENCY = 4;
 +const DETAIL_CONCURRENCY = 4;
@@ -974,11 +1249,8 @@ index 000000000..337b3b7a3
 +const CACHE_MAX_ENTRIES = 400;
 +const MAX_CONTEXTS = 100;
 +
-+const integer = (value: JsonValue | undefined): number | null => {
-+  if (!Number.isInteger(value)) return null;
-+  // SAFETY: Number.isInteger accepts only numbers.
-+  return value as number;
-+};
++const isInteger = (value: JsonValue | undefined): value is number => Number.isInteger(value);
++const integer = (value: JsonValue | undefined): number | null => (isInteger(value) ? value : null);
 +const text = (value: JsonValue | undefined): string | null => (isString(value) && value.trim() ? value : null);
 +
 +const contextSchema = z.strictObject({
@@ -1060,12 +1332,14 @@ index 000000000..337b3b7a3
 +  }
 +  if (!/^https?:\/\//i.test(trimmed)) return null;
 +  let url;
++  let path;
 +  try {
 +    url = new URL(trimmed);
++    path = decodeURIComponent(url.pathname);
 +  } catch {
 +    return null;
 +  }
-+  const match = ITEM_PATH.exec(decodeURIComponent(url.pathname));
++  const match = ITEM_PATH.exec(path);
 +  if (!match) return null;
 +  const number = Number(match[3]);
 +  if (!Number.isSafeInteger(number) || number <= 0) return null;
@@ -1150,8 +1424,7 @@ index 000000000..337b3b7a3
 +  if (!isPlainObject(raw) || integer(raw.number) === null || !text(raw.title) || !text(raw.html_url)) return null;
 +  const headNode = isPlainObject(raw.head) ? raw.head : null;
 +  const baseNode = isPlainObject(raw.base) ? raw.base : null;
-+  // SAFETY: `head` is the pull's head object, which headBranch reads by key.
-+  const head = headBranch(headNode as never);
++  const head = headBranch(headNode ?? undefined);
 +  const baseRef = text(baseNode?.ref);
 +  const headSha = text(headNode?.sha);
 +  if (!head || !baseRef || !headSha) return null;
@@ -1184,6 +1457,8 @@ index 000000000..337b3b7a3
 +
 +export type FolderFailure = { sourceControlAccountUnavailable?: boolean; status?: number; response?: { status?: number }; code?: unknown; sourceControlIdentity?: { instance: string; accountId: string } } | null | undefined;
 +
++const isFailure = (value: unknown): value is NonNullable<FolderFailure> => value != null && typeof value === 'object';
++
 +const failureStatus = (error: FolderFailure): string => {
 +  if (error?.sourceControlAccountUnavailable) return 'disconnected';
 +  if ((error?.status ?? error?.response?.status) === 401) return 'disconnected';
@@ -1196,18 +1471,17 @@ index 000000000..337b3b7a3
 +  return 'error';
 +};
 +
-+const pageCache = new Map<string, { at: number; value: unknown }>();
++type CandidatePage = Awaited<ReturnType<ReferenceService['listReferenceCandidates']>>;
++
++const pageCache = new Map<string, { at: number; value: CandidatePage }>();
 +
 +export const resetReferencePageCache = () => pageCache.clear();
 +
-+const cachedPage = async <T>(key: string, read: () => Promise<T>, { refresh = false } = {}): Promise<T> => {
++const cachedPage = async (key: string, read: () => Promise<CandidatePage>, { refresh = false } = {}): Promise<CandidatePage> => {
 +  const now = Date.now();
 +  if (!refresh) {
 +    const held = pageCache.get(key);
-+    if (held && now - held.at < CACHE_TTL_MS) {
-+      // SAFETY: cachedPage stores the value its own read produced for this key.
-+      return held.value as T;
-+    }
++    if (held && now - held.at < CACHE_TTL_MS) return held.value;
 +  }
 +  const value = await read();
 +  pageCache.delete(key);
@@ -1219,9 +1493,9 @@ index 000000000..337b3b7a3
 +  return value;
 +};
 +
-+const activity = (raw: JsonObject): number => {
-+  const updated = text(raw.updated_at);
-+  return updated ? Date.parse(updated) || 0 : 0;
++const sortTime = (raw: JsonObject, field: SortField): number => {
++  const value = text(raw[field]);
++  return value ? Date.parse(value) || 0 : 0;
 +};
 +
 +export async function readReferencesAcross({
@@ -1239,7 +1513,7 @@ index 000000000..337b3b7a3
 +  const query = input.query?.trim() ?? '';
 +  const scope = cursorScope(input, kind, state, people, query);
 +  const offset = readCursor(input.cursor, scope);
-+  const refresh = input.refresh === true;
++  const refresh = input.refresh === true || offset === 0;
 +
 +  const folders = new Map<string, { trusted?: TrustedContext; service?: ReferenceService; status?: string; repo?: (RepoRef & { url?: string }) | null }>();
 +  const services = new Map<string, ReferenceService>();
@@ -1257,8 +1531,7 @@ index 000000000..337b3b7a3
 +    try {
 +      trusted = await validateReadContext({ ...context, provider: providerId });
 +    } catch (error) {
-+      // SAFETY: a failed read context is an Error carrying the shell's failure fields.
-+      folders.set(directory, { status: await failed(error as FolderFailure, context) });
++      folders.set(directory, { status: await failed(isFailure(error) ? error : null, context) });
 +      return;
 +    }
 +    if (!trusted) {
@@ -1274,8 +1547,7 @@ index 000000000..337b3b7a3
 +      }
 +      folders.set(directory, { trusted, service });
 +    } catch (error) {
-+      // SAFETY: a service that cannot resolve is an Error carrying the shell's failure fields.
-+      folders.set(directory, { status: await failed(error as FolderFailure, trusted) });
++      folders.set(directory, { status: await failed(isFailure(error) ? error : null, trusted) });
 +    }
 +  });
 +
@@ -1305,7 +1577,7 @@ index 000000000..337b3b7a3
 +    const found = await mapLimited(asked, ACROSS_CONCURRENCY, async (pair) => {
 +      if (!pair) return null;
 +      const [directory, entry] = pair;
-+        const service = entry.service;
++      const service = entry.service;
 +      if (!service) return null;
 +      if (entry.status) return null;
 +      try {
@@ -1322,8 +1594,7 @@ index 000000000..337b3b7a3
 +          : issueReference(result.item, result.repo, directory, String(entry.trusted?.primaryRemote ?? 'origin'));
 +        return mapped;
 +      } catch (error) {
-+        // SAFETY: a failed reference read is an Error carrying the shell's failure fields.
-+        entry.status = await failed(error as FolderFailure, entry.trusted ?? {});
++        entry.status = await failed(isFailure(error) ? error : null, entry.trusted ?? {});
 +        return null;
 +      }
 +    });
@@ -1331,9 +1602,11 @@ index 000000000..337b3b7a3
 +    return { items, cursor: null, hasMore: false, total: items.length, repositories: repositoriesOf() };
 +  }
 +
-+  const pages = Math.min(MAX_PAGES_PER_REPO, Math.floor((offset + PAGE_SIZE) / REPO_PAGE_LIMIT) + 1);
-+  type Candidate = { raw: JsonObject; repo: RepoRef | null; needsDetail: boolean; directory: string; entry: NonNullable<typeof folders extends Map<string, infer V> ? V : never> };
++  const wanted = offset + PAGE_SIZE;
++  type Candidate = { raw: JsonObject; repo: RepoRef | null; needsDetail: boolean; sortedBy: SortField; directory: string; entry: NonNullable<typeof folders extends Map<string, infer V> ? V : never> };
 +  const candidates: Candidate[] = [];
++  const cutOff: Candidate[] = [];
++  let unread = false;
 +
 +  const pageEntries = [...folders.entries()].filter((pair): pair is [string, NonNullable<typeof pair[1]>] => pair[1] !== undefined);
 +  await mapLimited(pageEntries, ACROSS_CONCURRENCY, async (pair) => {
@@ -1341,69 +1614,75 @@ index 000000000..337b3b7a3
 +    const [directory, entry] = pair;
 +    if (entry.status) return;
 +    const local: Candidate[] = [];
++    const seen = new Set<number>();
++    let more = false;
 +    try {
-+      for (let page = 1; page <= pages; page += 1) {
++      for (let page = 1; page <= MAX_PAGES_PER_REPO && local.length < wanted; page += 1) {
 +        const key = JSON.stringify([
 +          providerId, entry.trusted?.instance ?? '', entry.trusted?.accountId ?? '',
 +          directory, entry.trusted?.repositoryId ?? '', entry.trusted?.bindingRevision ?? 0,
 +          entry.trusted?.primaryRemote ?? '', kind, state, people, query, page,
 +        ]);
 +        const service = entry.service;
-+            if (!service) throw Object.assign(new Error('No service for folder'), { code: 'SOURCE_CONTROL_NO_SERVICE' });
++        if (!service) throw Object.assign(new Error('No service for folder'), { code: 'SOURCE_CONTROL_NO_SERVICE' });
 +        const candidateKind: 'issue' | 'pull' = kind === 'pull' ? 'pull' : 'issue';
 +        const result = await cachedPage(key, () => service.listReferenceCandidates(directory, {
 +          kind: candidateKind, state, people, query, page, remote: String(entry.trusted?.primaryRemote ?? 'origin'),
 +        }), { refresh });
 +        entry.repo ??= result.repo ?? null;
 +        for (const raw of result.items) {
-+          local.push({ raw, repo: result.repo, needsDetail: result.needsDetail === true, directory, entry });
++          const number = integer(raw.number);
++          if (number === null || seen.has(number)) continue;
++          seen.add(number);
++          local.push({ raw, repo: result.repo, needsDetail: result.needsDetail === true, sortedBy: result.sortedBy, directory, entry });
 +        }
-+        if (!result.hasMore) break;
++        more = result.hasMore;
++        if (!more) break;
 +      }
-+      if (!entry.repo) entry.status = 'no-repo';
-+      else candidates.push(...local);
++      if (!entry.repo) {
++        entry.status = 'no-repo';
++        return;
++      }
++      candidates.push(...local);
++      const last = local.at(-1);
++      if (more && local.length >= wanted) unread = true;
++      else if (more && last) cutOff.push(last);
 +    } catch (error) {
-+      // SAFETY: a failed candidate page is an Error carrying the shell's failure fields.
-+      entry.status = await failed(error as FolderFailure, entry.trusted ?? {});
++      entry.status = await failed(isFailure(error) ? error : null, entry.trusted ?? {});
++      candidates.push(...local);
 +    }
 +  });
 +
 +  candidates.sort((a, b) => {
-+    const byActivity = activity(b.raw) - activity(a.raw);
-+    return byActivity !== 0 ? byActivity : (integer(b.raw?.number) ?? 0) - (integer(a.raw?.number) ?? 0);
++    const byTime = sortTime(b.raw, b.sortedBy) - sortTime(a.raw, a.sortedBy);
++    if (byTime !== 0) return byTime;
++    return (integer(b.raw?.number) ?? 0) - (integer(a.raw?.number) ?? 0) || a.directory.localeCompare(b.directory);
 +  });
++  const complete = cutOff.length ? Math.min(...cutOff.map((last) => candidates.indexOf(last))) + 1 : candidates.length;
++  candidates.length = complete;
 +
 +  const window = candidates.slice(offset, offset + PAGE_SIZE);
 +  const read = await mapLimited(window, DETAIL_CONCURRENCY, async (item) => {
-+    if (!item) return null;
++    if (!item?.repo || item.entry.status) return null;
 +    const candidate = item;
++    const repo = item.repo;
 +    let raw: JsonValue = candidate.raw;
 +    const detailService = candidate.entry?.service;
 +    if (candidate.needsDetail && detailService) {
 +      try {
-+        raw = await detailService.readPullDetail(
-+          candidate.directory, Number(candidate.raw.number), String(candidate.entry?.trusted?.primaryRemote ?? 'origin'),
-+        );
++        raw = await detailService.readPullDetail(repo, Number(candidate.raw.number));
 +      } catch (error) {
-+        // SAFETY: a failed detail read is an Error carrying the shell's failure fields.
-+        const failure = error as FolderFailure;
++        const failure = isFailure(error) ? error : null;
 +        const status = failure?.status ?? failure?.response?.status;
 +        if (status === 404 || status === 410) return null;
-+        if (status === 401) {
-+          if (candidate.entry) {
-+            // SAFETY: a failed detail read is an Error carrying the shell's failure fields.
-+            candidate.entry.status = await failed(error as FolderFailure, candidate.entry.trusted ?? {});
-+          }
-+          return null;
-+        }
-+        throw error;
++        candidate.entry.status = await failed(failure, candidate.entry.trusted ?? {});
++        return null;
 +      }
 +    }
-+    if (!candidate.repo) return null;
 +    const remote = String(candidate.entry?.trusted?.primaryRemote ?? 'origin');
 +    const mapped = kind === 'pull'
-+      ? pullReference(raw, candidate.repo, candidate.directory, remote)
-+      : issueReference(raw, candidate.repo, candidate.directory, remote);
++      ? pullReference(raw, repo, candidate.directory, remote)
++      : issueReference(raw, repo, candidate.directory, remote);
 +    return mapped ? { candidate, item: mapped } : null;
 +  });
 +  const shown = candidates.filter((candidate) => !candidate.entry?.status);
@@ -1411,7 +1690,7 @@ index 000000000..337b3b7a3
 +    .filter((entry): entry is NonNullable<typeof entry> => entry !== null && !entry.candidate.entry?.status)
 +    .map((entry) => entry.item);
 +
-+  const hasMore = shown.length > offset + PAGE_SIZE;
++  const hasMore = candidates.length > wanted || (unread && cutOff.length === 0);
 +  return {
 +    items,
 +    cursor: hasMore ? `${offset + PAGE_SIZE}.${scope}` : null,
@@ -1421,131 +1700,71 @@ index 000000000..337b3b7a3
 +  };
 +}
 diff --git a/packages/web/server/lib/gitea/resources.ts b/packages/web/server/lib/gitea/resources.ts
-index a42fbe207..343eeb2e7 100644
+index a42fbe207..5cd75b070 100644
 --- a/packages/web/server/lib/gitea/resources.ts
 +++ b/packages/web/server/lib/gitea/resources.ts
-@@ -34,6 +34,17 @@ type Remote = string | null | undefined;
- type Selector = Repository | null | undefined;
- type NetworkOptions = { requireComplete?: boolean; linked?: boolean | undefined };
- type ReadOptions = { remote?: Remote; linked?: boolean | undefined; project?: Selector; includeReferences?: boolean | undefined };
-+
-+type ReferenceCandidateOptions = {
-+  kind?: 'issue' | 'pull';
-+  state?: 'open' | 'closed' | 'merged' | 'all' | 'unanswered';
-+  people?: 'any' | 'assigned' | 'created' | 'reviewRequested';
-+  query?: string;
-+  page?: number;
-+  remote?: Remote;
-+};
-+
-+type ReferenceItemOptions = { kind?: 'issue' | 'pull'; number: number; remote?: Remote };
- type Ref = { owner: string; repo: string; number: number };
- type ListOptions = {
-   labels?: string[] | undefined;
-@@ -133,11 +144,24 @@ export function createGiteaResourceService({
+@@ -9,6 +9,7 @@ import {
+ import { resolveGiteaReposFromDirectory } from './repo.js';
+ import { giteaBranchFlags, giteaItemWrites } from './item-writes.js';
+ import { createPeopleReader } from './people.js';
++import { createReferenceReads, LIST_STATES, noRepository, readUnlessGone } from './reference-reads.js';
+ import { canDismissReviews, giteaReviewMethods, readReviewContext } from './review-summaries.js';
+ import { readTimelineCommits, readTimelineReferences, withIssueReferences, withReferences } from './references.js';
+ import type { JsonObject, JsonValue } from '../shared/json-values.js';
+@@ -81,8 +82,6 @@ const LIVE_SUMMARY_CONCURRENCY = 4;
+ const LIST_DETAIL_CONCURRENCY = 4;
+ const MAX_FULL_FILE_BYTES = 5 * 1024 * 1024;
+ const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+-interface ListStates { [state: string]: string | undefined }
+-const LIST_STATES: ListStates = { open: 'open', closed: 'closed', merged: 'closed', all: 'all' };
+ const carriesLabels = (item: Input, wanted: string[] | null | undefined) => !wanted
+   || wanted.every((name) => {
+     const labels = hasFields(item) ? item.labels : undefined;
+@@ -133,11 +132,11 @@ export function createGiteaResourceService({
      const resolved = await resolveRepos(directory, origin, remote, { sshUrl });
      const repos: Repo[] = [];
      for (const candidate of resolved.repos) {
 -      const item = await showRepo({ owner: candidate.owner, name: candidate.name }, candidate.remoteName);
-+      let item: Repo;
-+      try {
-+        item = await showRepo({ owner: candidate.owner, name: candidate.name }, candidate.remoteName);
-+      } catch (error) {
-+        // SAFETY: a failed repository read is an Error carrying the shell's failure fields.
-+        const status = statusOf(error as Failure);
-+        if (status === 404 || status === 410) continue;
-+        throw error;
-+      }
-       if (!repos.some((known) => known.project.id === item.project.id)) repos.push(item);
+-      if (!repos.some((known) => known.project.id === item.project.id)) repos.push(item);
++      const item = await readUnlessGone(showRepo({ owner: candidate.owner, name: candidate.name }, candidate.remoteName), Boolean(remote));
++      if (item && !repos.some((known) => known.project.id === item.project.id)) repos.push(item);
      }
      const [first, ...rest] = repos;
 -    if (!first) throw malformed(`No ${providerLabel} repository found for the repository remotes`);
-+    if (!first) {
-+      throw Object.assign(new Error(`No ${providerLabel} repository found for the repository remotes`), {
-+        code: 'SOURCE_CONTROL_NO_REPOSITORY',
-+        status: 404,
-+      });
-+    }
++    if (!first) throw noRepository(providerLabel);
      return [first, ...rest];
    };
  
-@@ -507,6 +531,76 @@ export function createGiteaResourceService({
-       return { items, page, hasMore: result.hasMore };
-     },
+@@ -359,6 +358,7 @@ export function createGiteaResourceService({
+   };
  
-+    async listReferenceCandidates(directory: string, options: ReferenceCandidateOptions = {}) {
-+      const page = options.page ?? 1;
-+      const { primary, targets } = await network(directory, null, options.remote);
-+      const target = options.kind === 'issue' ? primary : targets.at(-1);
-+      if (!target) return { repo: null, items: [], hasMore: false };
-+      const repo = target.project;
-+      const state: string = (options.state && LIST_STATES[options.state]) ?? 'open';
-+      if (options.kind === 'issue') {
-+        const query: GiteaQuery = { type: 'issues', state, q: options.query };
-+        if (options.people === 'created') query.created_by = await readCurrentLogin();
-+        if (options.people === 'assigned') query.assigned_by = await readCurrentLogin();
-+        const result = await client.page(`${repoPath(repo)}/issues`, query, { page, limit: PAGE_LIMIT });
-+        return {
-+          repo,
-+          items: result.items.filter((raw) => isPlainObject(raw) && raw.pull_request == null),
-+          hasMore: result.hasMore,
-+        };
-+      }
-+      if (options.people === 'any' && !options.query && options.state !== 'merged') {
-+        const result = await client.page(`${repoPath(repo)}/pulls`, { state, sort: 'recentupdate' }, { page, limit: PAGE_LIMIT });
-+        return { repo, items: result.items.filter(isPlainObject), hasMore: result.hasMore };
-+      }
-+      let result: { items: unknown[]; hasMore: boolean };
-+      if (options.people === 'reviewRequested') {
-+        result = await client.page('/repos/issues/search', {
-+          type: 'pulls', state, q: options.query, owner: repo.owner, review_requested: true,
-+        }, { page, limit: PAGE_LIMIT });
-+        result.items = result.items.filter((item) => {
-+          if (!isPlainObject(item) || !isPlainObject(item.repository)) return false;
-+          return Number(item.repository.id) === target.raw.id;
-+        });
-+      } else {
-+        const query: GiteaQuery = { type: 'pulls', state, q: options.query };
-+        if (options.people === 'created') query.created_by = await readCurrentLogin();
-+        if (options.people === 'assigned') query.assigned_by = await readCurrentLogin();
-+        result = await client.page(`${repoPath(repo)}/issues`, query, { page, limit: PAGE_LIMIT });
-+        result.items = result.items.filter((raw) => isPlainObject(raw) && raw.pull_request != null);
-+      }
-+      if (options.state === 'merged') {
-+        result.items = result.items.filter((raw) => isPlainObject(raw)
-+          && isPlainObject(raw.pull_request) && raw.pull_request.merged === true);
-+      }
-+      return { repo, items: result.items, hasMore: result.hasMore, needsDetail: true };
-+    },
-+
-+    async readPullDetail(directory: string, number: number, remote?: Remote) {
-+      const { targets } = await network(directory, null, remote);
-+      const target = targets.at(-1);
-+      if (!target) return null;
-+      return client.get(`${repoPath(target.project)}/pulls/${number}`);
-+    },
-+
-+    async readReferenceItem(directory: string, options: ReferenceItemOptions) {
-+      const { primary, targets } = await network(directory, null, options.remote);
-+      const target = options.kind === 'issue' ? primary : targets.at(-1);
-+      if (!target) return { repo: null, item: null };
-+      const path = options.kind === 'issue' ? 'issues' : 'pulls';
-+      try {
-+        return {
-+          repo: target.project,
-+          item: await client.get(`${repoPath(target.project)}/${path}/${options.number}`),
-+        };
-+      } catch (error) {
-+        // SAFETY: a failed read is an Error carrying the shell's failure fields.
-+        const status = statusOf(error as Failure);
-+        if (status === 404 || status === 410) return { repo: target.project, item: null };
-+        throw error;
-+      }
-+    },
-+
-     async getIssue(directory: string, number: number, selector?: Selector, remote?: Remote, { linked, includeReferences }: ReadOptions = {}) {
-       const { target } = await network(directory, selector, remote, { linked });
-       const issue = requireIssue(await client.get(`${repoPath(target.project)}/issues/${number}`), target.project);
+   return { ...giteaItemWrites({ client, targetRepo, repoPath, providerLabel, requireIssue, projectOfTarget, malformed, repoUsers, requirePull, requireExpected, readTargetPull }), ...createPeopleReader({ network, repoUsers, mapUser: mapGiteaUser, identity }),
++    ...createReferenceReads({ client, network, readCurrentLogin, repoPath, pageLimit: PAGE_LIMIT }),
+     async changeRequestStatus(directory: string, branch: string, remote?: Remote) {
+       const sources = await resolveDirectoryRepos(directory, remote);
+       const targets = await withParents(sources, { requireComplete: true });
+diff --git a/packages/web/server/lib/source-control/DOCUMENTATION.md b/packages/web/server/lib/source-control/DOCUMENTATION.md
+index b670d496b..2754872fe 100644
+--- a/packages/web/server/lib/source-control/DOCUMENTATION.md
++++ b/packages/web/server/lib/source-control/DOCUMENTATION.md
+@@ -40,7 +40,7 @@ The route shell's optional `onMutationSucceeded` callback receives the validated
+ - `review-position.js` holds what every provider's review draft shares: the position of a comment, the `/pr/review/comment*` and `/pr/review/discard` entries of a mutation table, and both line numbers of a line in a unified diff. Capability `reviewDrafts` (`{ fileComments }`, published as `features.reviewDrafts` and `features.reviewDraftFileComments`) turns on those routes and `GET /pr/review/state`. With `fileComments: false` the shared draft entries refuse a comment without a line before the provider is called. The draft lives on the host, never here: a device, a browser tab or an agent writing to the host all see one draft. An extension declares it in its manifest, and its descriptor publishes the capability and `features.reviewDrafts` only then. An extension serves only the thread writes its manifest declares, so the review state it answers keeps a thread's `canReply` and `canResolve` only where `reviewThreads.reply` and `reviewThreads.resolve` are declared, and has them false otherwise before it leaves the server.
+ - `provider-routes.js` is the generic shell. For each provider it registers literal `/api/source-control/<id>/...` routes: capabilities, auth (status, accounts, device flow through `oauth-flow-registry.js`, token, activate, CLI switch, removal), bound reads (status, lists, context, issues, upstream, branches, labels, reviewers), the reference picker (`references`, `references/across`, `references/detail`, `references/status`, capability `referencePicker`), uploads, the mutation routes and the retired `/me`. A descriptor's `routeAliases` adds the provider's legacy aliases declaratively: its account routes and `/me` under another prefix, extra names for a route, and retired paths answering `410` (GitHub's `/api/github/*`). A request without `instance` names the descriptor's legacy instance, if it has one. It validates the read or mutation context through the binding service before any account lookup, resolves the exact bound account through the implementation, keeps one status cache per provider, maps errors (`401` writes off only the acting account after renewal, transient failures answer the last-known status, a `4xx` after dispatch is a definite failure and anything else `outcome-unknown`; a provider may classify and word its own mutation failures through `mutations.classifyError` / `presentError`, and an error carrying `sourceControlResponse` is answered as the provider chose) and drives the durable mutation executor. A provider's `mutations.afterSuccess` (GitHub drops its pull context and pull-list caches there) runs after the executor returns, best effort: the record is already durable, so a failure there never turns a landed write into `outcome-unknown`. A create whose result names the number it made gets that number in the receipt's target. A capability the descriptor turns off still gets its route and answers `501 SOURCE_CONTROL_CAPABILITY_UNSUPPORTED`; so does one the implementation lacks. It also returns the reads other modules make with an already validated context (`readChangeRequestPatch`/`File` for walkthroughs and the comparison view, `readLiveSummaries` for tracked items, `readChangeRequestHead`, `resolveChangeRequestSource`), dispatched by the context's provider; these provider-neutral names are the only ones `routes.js` returns. The first three resolve the account through the implementation (`auth.resolveAccount`); live summaries pass `orCurrent`, so a provider may read with the instance's current account when the named one no longer resolves (GitHub does, GitLab does not).
+ - `GET /api/source-control/providers` answers `{ providers }`: each descriptor's public fields in the shape the UI registry parses (`publicProviderDescriptor`, with `order` from registry priority). No function, pattern or transport policy leaves the server. The web adapter's fallback for a server without this route is GitHub and GitLab only, because a server old enough to lack the route serves exactly those two; a test holds the fallback equal to the leading entries of the published list.
+-- Gitea (`../gitea/`) is the third built-in provider and the template for further in-core ones: one module folder with `descriptor.js` and `provider.js`, one entry in the descriptor list and one in the loader map, and no UI code (its icon is a path in the descriptor). It signs in with personal access tokens only, keeps its accounts in `section('gitea')` of the auth store (so a file holding a Gitea account is written as version 4, or version 5 when an instance also has a separate SSH address), has no default instance, and turns off review threads, uploads, stacks and the reference picker, so those routes answer 501. What was verified against live Gitea 1.21 and 1.27, and what is still unverified, is listed in `../gitea/DOCUMENTATION.md`.
++- Gitea (`../gitea/`) is the third built-in provider and the template for further in-core ones: one module folder with `descriptor.js` and `provider.js`, one entry in the descriptor list and one in the loader map, and no UI code (its icon is a path in the descriptor). It signs in with personal access tokens only, keeps its accounts in `section('gitea')` of the auth store (so a file holding a Gitea account is written as version 4, or version 5 when an instance also has a separate SSH address), has no default instance, and turns off review threads, uploads and stacks, so those routes answer 501. Its reference picker is only the search across a folder's repositories (`references/across`); the searched list and item detail it leaves out answer 501 the same way. What was verified against live Gitea 1.21 and 1.27, and what is still unverified, is listed in `../gitea/DOCUMENTATION.md`.
+ - Forgejo (`../forgejo/`) is Gitea's implementation with its own descriptor: section `forgejo`, the same capabilities, and `https://codeberg.org` as its default instance. Gitea and Forgejo accept any origin, so an instance belongs to one card: the one its own API namespace names, else the one its `/version` names (Forgejo's carries a `+gitea-` suffix); Forgejo serves `/api/forgejo/v1/version`, which no Gitea release does, and Forgejo 16 names no edition on the compatible `/version`, so the namespace is what still tells them apart. The other card refuses it at connect (`ownerElsewhere` above), and no instance is known to both. What was verified against live Forgejo is in `../forgejo/DOCUMENTATION.md`.
+ - GitHub, GitLab, Gitea, Gerrit and Forgejo all answer at `/api/source-control/<id>/*` with the same neutral DTOs. GitHub's descriptor keeps its auth and user aliases under `/api/github/*`; its retired PR, repository, issue, and pull-context aliases return `410` before authority or provider work.
+ - `GET /api/source-control/instances` returns, per provider in registry order, its default instances plus the ones its implementation knows: self-managed GitLab origins, Gitea and Forgejo origins and GitHub Enterprise hosts already present in the server credential store (a host the user registered a PAT for, or one gh has a stored login for), and the Gitea instances gt has a token login for. A provider instance with a separate SSH address carries it as `instanceSshUrl`, so clients recognise remotes on that host. It never exposes accounts or tokens. A provider that fails to load or list is named in `unavailableProviders` instead of failing the whole answer, so one broken provider never hides the others' instances.
+@@ -230,7 +230,7 @@ No other file changes. The shell registers every route for the new id, accounts
+ 
+ The UI renders the provider from the published descriptor alone: a Settings card with the sign-in methods in `authMethods` and fields in `settings`, the mark from `presentation.icon`, a sprite name or path data, wording by `terminology.changeRequest`, link matching from `presentation.urls`, and the board and picker gated by `presentation.features`. `features.changeRequestPatch` is published from `capabilities.changeRequestPatch`, so a host that lists change requests without serving their diff shows no comparison or walkthrough for them. The term and the field kinds are closed lists the UI translates; a provider that needs another one needs a UI change first.
+ 
+-Capabilities say what the provider does. A flag that is off still gets its route, which answers `501 SOURCE_CONTROL_CAPABILITY_UNSUPPORTED`, and so does a resource method the implementation leaves out. Gitea turns off review threads, uploads, stacks and the reference picker this way.
++Capabilities say what the provider does. A flag that is off still gets its route, which answers `501 SOURCE_CONTROL_CAPABILITY_UNSUPPORTED`, and so does a resource method the implementation leaves out. Gitea turns off review threads, uploads and stacks this way, and leaves out the picker's searched list and item detail.
+ 
+ A host that reviews one commit at a time, the way Gerrit does, also picks from the options under *Change-based review hosts*: the `change` term, `reviewModel: 'votes'`, `revisions`, the `submit` method alone, `createVia: 'push'`, `repositoryPath: 'path'` with `projectPathOfRemote`, the `username` and `http-password` settings kinds, and the presentation's `branchHeads: false` and `submitRequirements`. Each one is off when left out, and `../gerrit/` is the reference. A host without forks checks a change request against its bound project instead of `changeRequestNetworkTarget`, as `../gerrit/resources.js` does.
+ 
 diff --git a/packages/web/server/lib/source-control/provider-descriptors.test.js b/packages/web/server/lib/source-control/provider-descriptors.test.js
 index a88bfcd3a..513d91512 100644
 --- a/packages/web/server/lib/source-control/provider-descriptors.test.js
@@ -1588,14 +1807,18 @@ index 8c8e11779..c6478a364 100644
          "reviewDrafts": true,
          "startThread": false,
 diff --git a/packages/web/server/lib/source-control/provider-routes.ts b/packages/web/server/lib/source-control/provider-routes.ts
-index 8f8c428b9..62afa19ab 100644
+index 8f8c428b9..94b9f5e0e 100644
 --- a/packages/web/server/lib/source-control/provider-routes.ts
 +++ b/packages/web/server/lib/source-control/provider-routes.ts
-@@ -817,6 +817,7 @@ export function registerProviderRoutes(app: Router, {
+@@ -815,9 +815,9 @@ export function registerProviderRoutes(app: Router, {
+     });
+ 
      route('post', '/references/across', 'referencePicker', async (req, res) => {
-       let impl;
+-      let impl;
        try {
+-        impl = await loadImplementation(id);
 +        if (!discussions && bodyField(req.body, 'kind') === 'discussion') return unsupportedCapability(res);
-         impl = await loadImplementation(id);
++        const impl = await loadImplementation(id);
          const read = requireResource(impl, 'referencesAcross');
          if (!(validateReadContext instanceof Function)) return res.status(501).json({ error: 'Bound source control read is unavailable' });
+         return res.json(await read({

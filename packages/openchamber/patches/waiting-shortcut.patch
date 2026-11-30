@@ -1,5 +1,5 @@
 diff --git a/packages/mobile/DOCUMENTATION.md b/packages/mobile/DOCUMENTATION.md
-index 377187e6d..b79ead296 100644
+index d04c51440..db1e0d547 100644
 --- a/packages/mobile/DOCUMENTATION.md
 +++ b/packages/mobile/DOCUMENTATION.md
 @@ -186,7 +186,7 @@ Run `node --test scripts/share-inbox.test.mjs` from `packages/mobile` on macOS f
@@ -460,8 +460,30 @@ index 1cf624ae0..0dd8b335a 100644
  "SHORTCUT_NEW_SESSION_TITLE" = "新增會話";
 +"SHORTCUT_WAITING_TITLE" = "等我處理";
  "SHORTCUT_DICTATE_TITLE" = "語音輸入";
+diff --git a/packages/ui/src/apps/MobileSessionsSheet.tsx b/packages/ui/src/apps/MobileSessionsSheet.tsx
+index 9cbaf09a1..5c6af3c8d 100644
+--- a/packages/ui/src/apps/MobileSessionsSheet.tsx
++++ b/packages/ui/src/apps/MobileSessionsSheet.tsx
+@@ -73,7 +73,7 @@ import { selectHasChats } from './mobileSessionFields';
+ import { getProjectLabel, normalizePath } from './mobilePaths';
+ import { MobileSessionList } from './mobileSidebar/MobileSessionList';
+ import { MobileRowDisplayItems } from './mobileSidebar/MobileRowDisplayItems';
+-import { MobileSidebarActionsProvider, useMobileSidebarRowsStore, type MobileSidebarActions } from './mobileSidebar/mobileSidebarState';
++import { MobileSidebarActionsProvider, useMobileSidebarRowsStore, useSearchTextUnderFocus, type MobileSidebarActions } from './mobileSidebar/mobileSidebarState';
+ import { useEdgeSwipe } from './useEdgeSwipe';
+ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+ import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from '@/components/ui/mobileHeader';
+@@ -189,7 +189,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open,
+   const hiddenSections = useSessionDisplayStore((state) => state.hiddenSections);
+   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+   const hasChats = useGlobalSessionsStore(selectHasChats);
+-  const [searchText, setSearchTextState] = React.useState('');
++  const [searchText, setSearchTextState] = useSearchTextUnderFocus();
+   const [searchScope, setSearchScope] = React.useState<SearchScope>('everything');
+   const [searchStatus, setSearchStatus] = React.useState<ContentSearchStatus>(IDLE_SEARCH_STATUS);
+   const setSearchText = React.useCallback((text: string) => {
 diff --git a/packages/ui/src/apps/mobileSidebar/MobileSessionList.tsx b/packages/ui/src/apps/mobileSidebar/MobileSessionList.tsx
-index 06ba9b8b3..1fb08f821 100644
+index 06ba9b8b3..eeca90fa9 100644
 --- a/packages/ui/src/apps/mobileSidebar/MobileSessionList.tsx
 +++ b/packages/ui/src/apps/mobileSidebar/MobileSessionList.tsx
 @@ -23,6 +23,7 @@ import { MOBILE_TREE_GEOMETRY } from './mobileSidebarGeometry';
@@ -472,7 +494,14 @@ index 06ba9b8b3..1fb08f821 100644
  import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
  import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchShowMore, SidebarSearchMore } from '@/components/session/sidebar/SidebarConversationRow';
  
-@@ -135,16 +136,19 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
+@@ -129,22 +130,25 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
+         if (row.emptyKind === 'sidebar') return model.emptyState;
+         if (row.emptyKind === 'search') return model.searchEmptyState;
+         return <div className="py-1 typography-micro text-muted-foreground" style={{ paddingInlineStart: geometry.textLeft(row.depth ?? 0) }}>
+-          {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : t('sessions.sidebar.group.empty.noArchivedSessions')}
++          {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : row.emptyKind === 'section-loading' ? t('sessions.sidebar.group.empty.loadingSessions') : row.emptyKind === 'section-failed' ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.noArchivedSessions')}
+         </div>;
+     }
    }, [actions, childStores, geometry, model, phone, t, view.homeDirectory]);
  
    return (
@@ -488,7 +517,7 @@ index 06ba9b8b3..1fb08f821 100644
 -      />
 -    </ScrollableOverlay>
 +    <>
-+      <MobileSidebarFocusChip />
++      <MobileSidebarFocusChip searching={view.hasSessionSearchQuery} />
 +      <ScrollableOverlay ref={setScrollElement} outerClassName="min-h-0 flex-1" className="px-3 pb-4 [overflow-anchor:none]" useScrollShadow disableHorizontal>
 +        <SessionSidebarRows
 +          model={model.rowModel}
@@ -505,16 +534,15 @@ index 06ba9b8b3..1fb08f821 100644
  };
 diff --git a/packages/ui/src/apps/mobileSidebar/MobileSidebarFocusChip.test.tsx b/packages/ui/src/apps/mobileSidebar/MobileSidebarFocusChip.test.tsx
 new file mode 100644
-index 000000000..cc2456eca
+index 000000000..cbb5977e0
 --- /dev/null
 +++ b/packages/ui/src/apps/mobileSidebar/MobileSidebarFocusChip.test.tsx
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,86 @@
 +import { afterEach, beforeEach, expect, test } from 'bun:test';
 +import React, { act } from 'react';
 +import { createRoot, type Root } from 'react-dom/client';
 +import { Window } from 'happy-dom';
 +import { I18nProvider } from '@/lib/i18n';
-+import { sessionsFilterFocus } from '@/lib/sidebarSections';
 +import { focusSidebarSection, useSidebarSectionsUiStore } from '@/components/session/sidebar/sections/sectionActions';
 +import { MobileSidebarFocusChip } from './MobileSidebarFocusChip';
 +import { useMobileSidebarRowsStore } from './mobileSidebarState';
@@ -524,10 +552,10 @@ index 000000000..cc2456eca
 +let host: HTMLElement;
 +const descriptors = new Map<string, PropertyDescriptor | undefined>();
 +
-+const render = async () => {
++const render = async (searching = false) => {
 +  await act(async () => root.render(
 +    <I18nProvider>
-+      <MobileSidebarFocusChip />
++      <MobileSidebarFocusChip searching={searching} />
 +    </I18nProvider>,
 +  ));
 +};
@@ -570,7 +598,7 @@ index 000000000..cc2456eca
 +
 +test('a focused list names its section on a chip, and the chip shows every session again', async () => {
 +  await render();
-+  await act(async () => focusSidebarSection(sessionsFilterFocus('attention', 'Waiting on me')!));
++  await act(async () => focusSidebarSection('attention'));
 +  expect(chip()?.textContent).toBe('Waiting on me');
 +  expect(chip()?.getAttribute('aria-label')).toBe('Show all sessions');
 +
@@ -579,16 +607,26 @@ index 000000000..cc2456eca
 +  expect(chip()).toBeNull();
 +});
 +
++test('a search lists every session, so the chip steps aside until the search is cleared', async () => {
++  await act(async () => focusSidebarSection('attention'));
++  await render(true);
++  expect(chip()).toBeNull();
++  expect(useSidebarSectionsUiStore.getState().focus?.filter).toBe('attention');
++
++  await render(false);
++  expect(chip()?.textContent).toBe('Waiting on me');
++});
++
 +test('closing the list drops the focus, so the next open shows every session', async () => {
 +  await render();
-+  await act(async () => focusSidebarSection(sessionsFilterFocus('attention', 'Waiting on me')!));
++  await act(async () => focusSidebarSection('attention'));
 +  await act(async () => useMobileSidebarRowsStore.getState().reset());
 +  expect(useSidebarSectionsUiStore.getState().focus).toBeNull();
 +  expect(chip()).toBeNull();
 +});
 diff --git a/packages/ui/src/apps/mobileSidebar/MobileSidebarFocusChip.tsx b/packages/ui/src/apps/mobileSidebar/MobileSidebarFocusChip.tsx
 new file mode 100644
-index 000000000..12e8d26fe
+index 000000000..33594936c
 --- /dev/null
 +++ b/packages/ui/src/apps/mobileSidebar/MobileSidebarFocusChip.tsx
 @@ -0,0 +1,26 @@
@@ -597,10 +635,10 @@ index 000000000..12e8d26fe
 +import { Button } from '@/components/ui/button';
 +import { useI18n } from '@/lib/i18n';
 +
-+export const MobileSidebarFocusChip = () => {
++export const MobileSidebarFocusChip = ({ searching }: { searching: boolean }) => {
 +  const { t } = useI18n();
 +  const focus = useSidebarSectionsUiStore((state) => state.focus);
-+  if (!focus) return null;
++  if (!focus || searching) return null;
 +  return (
 +    <div className="flex shrink-0 px-3 pb-1 pt-1">
 +      <Button
@@ -612,25 +650,25 @@ index 000000000..12e8d26fe
 +        onClick={clearSidebarFocus}
 +        style={{ touchAction: 'manipulation' }}
 +      >
-+        {focus.name}
++        {t('sessions.sidebar.sections.template.waiting')}
 +        <Icon name="close" className="size-4" />
 +      </Button>
 +    </div>
 +  );
 +};
 diff --git a/packages/ui/src/apps/mobileSidebar/mobileSidebarState.ts b/packages/ui/src/apps/mobileSidebar/mobileSidebarState.ts
-index 080317ae8..facda7e58 100644
+index 080317ae8..dc81d3f63 100644
 --- a/packages/ui/src/apps/mobileSidebar/mobileSidebarState.ts
 +++ b/packages/ui/src/apps/mobileSidebar/mobileSidebarState.ts
 @@ -1,6 +1,7 @@
  import React from 'react';
  import { create } from 'zustand';
  import type { WorktreeMetadata } from '@/types/worktree';
-+import { clearSidebarFocus } from '@/components/session/sidebar/sections/sectionActions';
++import { clearSidebarFocus, useSidebarSectionsUiStore } from '@/components/session/sidebar/sections/sectionActions';
  
  type MobileSidebarRowsState = {
    revealedKey: string | null;
-@@ -34,7 +35,10 @@ export const useMobileSidebarRowsStore = create<MobileSidebarRowsState>()((set)
+@@ -34,9 +35,19 @@ export const useMobileSidebarRowsStore = create<MobileSidebarRowsState>()((set)
        renamingKey: renamingGone ? null : state.renamingKey,
      };
    }),
@@ -641,17 +679,21 @@ index 080317ae8..facda7e58 100644
 +  },
  }));
  
++export const useSearchTextUnderFocus = (): [string, (text: string) => void] => {
++  const focus = useSidebarSectionsUiStore((state) => state.focus);
++  const [search, setSearch] = React.useState({ text: '', focus });
++  const setText = React.useCallback((text: string) => setSearch({ text, focus: useSidebarSectionsUiStore.getState().focus }), []);
++  return [search.focus === focus ? search.text : '', setText];
++};
++
  export const useMobileRowSwipe = (key: string) => {
+   const revealed = useMobileSidebarRowsStore((state) => state.revealedKey === key);
+   const armed = useMobileSidebarRowsStore((state) => state.armedKey === key);
 diff --git a/packages/ui/src/apps/useMobileDeepLinkHandlers.ts b/packages/ui/src/apps/useMobileDeepLinkHandlers.ts
-index 8f77c194a..207956723 100644
+index 8f77c194a..ee702b3ef 100644
 --- a/packages/ui/src/apps/useMobileDeepLinkHandlers.ts
 +++ b/packages/ui/src/apps/useMobileDeepLinkHandlers.ts
-@@ -2,10 +2,15 @@ import React from 'react';
- 
- import type { MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigation';
- import { closeAllBackLayers } from '@/lib/mobileBackLayers';
-+import { useI18n } from '@/lib/i18n';
-+import { sessionsFilterFocus } from '@/lib/sidebarSections';
+@@ -5,7 +5,10 @@ import { closeAllBackLayers } from '@/lib/mobileBackLayers';
  import type { MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
  import { useUIStore } from '@/stores/useUIStore';
  
@@ -662,37 +704,29 @@ index 8f77c194a..207956723 100644
  
  type SettingsPage = Parameters<ReturnType<typeof useUIStore.getState>['setSettingsPage']>[0];
  
-@@ -29,6 +34,7 @@ export function useMobileDeepLinkHandlers({
-   isTabletLayout, setSidebarOpen, setSessionsSheetOpen, setWorkspaceTab, setWorkspaceOpen, setOpenReceivedPage,
-   openSurface, openFilesSurface, openChangesSurface, openSettingsSurface, closeSurface, closeGuestPage, closeWorkspace,
- }: MobileShell): void {
-+  const { t } = useI18n();
-   const handlers = React.useMemo(
-     () => ({
-       showChat: () => {
-@@ -40,7 +46,10 @@ export function useMobileDeepLinkHandlers({
+@@ -40,9 +43,18 @@ export function useMobileDeepLinkHandlers({
          setSessionsSheetOpen(false);
          useUIStore.getState().setRunOverviewKey(null);
        },
 -      openSessions: () => {
 +      openSessions: (filter?: SessionsFilter) => {
-+        const focus = sessionsFilterFocus(filter, t('sessions.sidebar.sections.template.waiting'));
-+        if (focus) focusSidebarSection(focus);
++        if (filter === 'attention') focusSidebarSection(filter);
 +        else clearSidebarFocus();
++        closeAllBackLayers();
++        setOpenReceivedPage(null);
++        closeSurface();
++        closeGuestPage();
          if (isTabletLayout) setSidebarOpen(true);
-         else setSessionsSheetOpen(true);
+-        else setSessionsSheetOpen(true);
++        else {
++          closeWorkspace();
++          setSessionsSheetOpen(true);
++        }
        },
-@@ -66,7 +75,7 @@ export function useMobileDeepLinkHandlers({
-     }),
-     [
-       closeGuestPage, closeSurface, closeWorkspace, isTabletLayout, openChangesSurface, openFilesSurface, openSettingsSurface,
--      openSurface, setOpenReceivedPage, setSessionsSheetOpen, setSidebarOpen, setWorkspaceOpen, setWorkspaceTab,
-+      openSurface, setOpenReceivedPage, setSessionsSheetOpen, setSidebarOpen, setWorkspaceOpen, setWorkspaceTab, t,
-     ],
-   );
-   useDeepLinkHandlers(handlers);
+       openView: (target: 'files' | 'mcp' | 'instances' | 'update') => {
+         if (target === 'files') {
 diff --git a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-index 04d0e293c..eda67a2b6 100644
+index 04d0e293c..bd247c58f 100644
 --- a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 +++ b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 @@ -62,7 +62,7 @@ import { resolveSidebarSectionMembership, resolveVisibleSidebarSections } from '
@@ -710,7 +744,7 @@ index 04d0e293c..eda67a2b6 100644
    const hiddenSections = useSessionDisplayStore((state) => state.hiddenSections);
 -  const sectionDraft = useSidebarSectionsUiStore((state) => state.draft);
 -  const sectionDraftIsNew = useSidebarSectionsUiStore((state) => state.draftIsNew);
-+  const { draft: sectionDraft, draftIsNew: sectionDraftIsNew, focus: sectionFocus } = useSidebarSectionsView();
++  const { draft: sectionDraft, draftIsNew: sectionDraftIsNew, focus: focusSection, focusPending } = useSidebarSectionsView();
    const listsPages = !topology.isVSCode && !view.mobileVariant;
    const sidebarPages = useSidebarPages(listsPages);
    const visibleSections = React.useMemo(() => resolveVisibleSidebarSections({
@@ -718,62 +752,147 @@ index 04d0e293c..eda67a2b6 100644
      hiddenSections,
      draft: sectionDraft,
      draftIsNew: sectionDraftIsNew,
-+    focus: sectionFocus,
++    focus: focusSection,
      show: { chats: showChatsSection, pinned: showPinnedSection, work: sessionWorkEnabled && showWorkSection },
      keepWorkInPlace,
      keepPinnedInPlace,
      customSections: !topology.isVSCode,
      pages: listsPages,
 -  }), [hiddenSections, keepPinnedInPlace, keepWorkInPlace, listsPages, savedSections, sectionDraft, sectionDraftIsNew, sessionWorkEnabled, showChatsSection, showPinnedSection, showWorkSection, topology.isVSCode]);
-+  }), [hiddenSections, keepPinnedInPlace, keepWorkInPlace, listsPages, savedSections, sectionDraft, sectionDraftIsNew, sectionFocus, sessionWorkEnabled, showChatsSection, showPinnedSection, showWorkSection, topology.isVSCode]);
++  }), [hiddenSections, keepPinnedInPlace, keepWorkInPlace, listsPages, savedSections, sectionDraft, sectionDraftIsNew, focusSection, sessionWorkEnabled, showChatsSection, showPinnedSection, showWorkSection, topology.isVSCode]);
    const showPinned = visibleSections.some((section) => section.kind === 'pinned');
    const showWork = visibleSections.some((section) => section.kind === 'work');
    const customTimeSections = visibleSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time');
+@@ -606,13 +606,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+     const pinned = [...pinnedSessions.map(sessionRef), ...pinnedWorktrees];
+     if (!customTimeSections) return { pinned, work: listed, all: [] };
+     const all = orderSidebarWorks(getTimeOrderedSessions(), workIndex, (session) => (
+-      !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)))
++      !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)) || (focusSection !== null && listedAsRoot(session, collection.nestedSessionIds, showSubagentSessions)))
+     ), worktreeArchive.anchors, (session) => isChatDirectoryPath(session.directory) ? sessionRef(session) : undefined);
+     const seen = new Set(all.map((ref) => ref.key));
+     const unstarted = workIndex.groupWorks.filter((ref) => !seen.has(ref.key));
+     const leads = (ref: SidebarWorkRef): boolean => ref.kind === 'group' && Boolean(ref.group.space && liveSpaceIds.has(ref.group.space.id));
+     return { pinned, work: listed, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
+-  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
++  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, focusSection, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
+   const projectIds = React.useMemo(() => new Set(projectSections.map((section) => section.project.id)), [projectSections]);
+   const folderByMember = React.useMemo(() => {
+     const byMember = new Map<string, SidebarFolderMembership>();
+@@ -773,10 +773,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+         const { section: definition, preview } = section;
+         return definition.grouping === 'project'
+           ? { kind: 'project-group', id: definition.id, name: definition.name, projectIds: membership.projectGroups.get(definition.id) ?? [], hideWhenEmpty: definition.hideWhenEmpty, preview }
+-          : { kind: 'custom', id: definition.id, name: definition.name, entries: customEntries.get(definition.id) ?? EMPTY_WORK_ENTRIES, hideWhenEmpty: definition.hideWhenEmpty, preview };
++          : { kind: 'custom', id: definition.id, name: definition.name, entries: customEntries.get(definition.id) ?? EMPTY_WORK_ENTRIES, hideWhenEmpty: definition.hideWhenEmpty, preview, pending: section.focus ? focusPending : undefined };
+       }
+     }
+-  }), [customEntries, membership.claimedProjectIds, membership.projectGroups, pageStates, visibleSections]);
++  }), [customEntries, membership.claimedProjectIds, membership.projectGroups, focusPending, pageStates, visibleSections]);
+   const urlMatcher = useRepositoryUrlMatcher();
+   const shownPrs = React.useMemo(() => {
+     const targets = new Map<string, { directory: string; branch: string }>();
+diff --git a/packages/ui/src/components/session/sidebar/projects/SessionProjectScroller.tsx b/packages/ui/src/components/session/sidebar/projects/SessionProjectScroller.tsx
+index 4e8878d87..8be8d2f85 100644
+--- a/packages/ui/src/components/session/sidebar/projects/SessionProjectScroller.tsx
++++ b/packages/ui/src/components/session/sidebar/projects/SessionProjectScroller.tsx
+@@ -573,7 +573,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
+     if (row.emptyKind === 'sidebar') return model.emptyState;
+     if (row.emptyKind === 'search') return model.searchEmptyState;
+     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
+-      {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : t('sessions.sidebar.group.empty.noArchivedSessions')}
++      {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : row.emptyKind === 'section-loading' ? t('sessions.sidebar.group.empty.loadingSessions') : row.emptyKind === 'section-failed' ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.noArchivedSessions')}
+     </div>;
+   }, [actions, deleteFolder, files, model, openProjectFolder, openProjectOnBoard, pageById, projectPickerOptions, projectSortGroupById, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, sortableSection, spacesPageAvailable, t, toggleFolderCollapse, view]);
+ 
+diff --git a/packages/ui/src/components/session/sidebar/projects/useSessionProjectViewState.ts b/packages/ui/src/components/session/sidebar/projects/useSessionProjectViewState.ts
+index 96d109fd7..57dd7cccc 100644
+--- a/packages/ui/src/components/session/sidebar/projects/useSessionProjectViewState.ts
++++ b/packages/ui/src/components/session/sidebar/projects/useSessionProjectViewState.ts
+@@ -2,12 +2,15 @@ import React from 'react';
+ import type { DesktopSettings } from '@/lib/desktop';
+ import { updateDesktopSettings } from '@/lib/persistence';
+ import { getRuntimeKey } from '@/lib/runtime-switch';
++import { ATTENTION_FOCUS_SECTION_ID } from '@/lib/sidebarSections';
+ import { useProjectsStore } from '@/stores/useProjectsStore';
+ import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
+ import { z } from 'zod';
+ import { PROJECTS_CAPTION_COLLAPSE_KEY, SIDEBAR_ACTIVITY_KEYS, sidebarSectionActivityKey } from '../sessionSidebarRowModel';
+ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+ 
++const ATTENTION_FOCUS_ACTIVITY_KEY = sidebarSectionActivityKey(ATTENTION_FOCUS_SECTION_ID);
++
+ const PROJECT_COLLAPSE_STORAGE_KEY = 'oc.sessions.projectCollapse';
+ const PENDING_PROJECT_COLLAPSE_STORAGE_KEY = 'oc.sessions.projectCollapse.pending';
+ const GROUP_COLLAPSE_STORAGE_KEY = 'oc.sessions.groupCollapse';
+@@ -173,7 +176,7 @@ export const useSessionProjectViewState = ({
+   React.useEffect(() => {
+     if (!activityCollapseDirty.current) return;
+     try {
+-      safeStorage.setItem(ACTIVITY_COLLAPSE_STORAGE_KEY, JSON.stringify(Array.from(collapsedActivities)));
++      safeStorage.setItem(ACTIVITY_COLLAPSE_STORAGE_KEY, JSON.stringify(Array.from(collapsedActivities).filter((key) => key !== ATTENTION_FOCUS_ACTIVITY_KEY)));
+     } catch {
+       // ignored
+     }
 diff --git a/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md
-index 1dfeb70f5..8df5803b2 100644
+index 1dfeb70f5..abe4beece 100644
 --- a/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md
-@@ -190,6 +190,10 @@ A section that filters on live state would take a work out of its project at
+@@ -190,6 +190,15 @@ A section that filters on live state would take a work out of its project at
  the start of every turn and give it back at its end, so the list would jump
  under the pointer. New sections keep "Also show under projects" on.
  
 +### Why the attention link focuses the list on a section and does not add one
 +
-+`openchamber://sessions?filter=attention` (the *Waiting on me* quick action and the iOS widget's attention link) opens the phone's session list on the sessions waiting on the user. The list is narrowed by a focus section held only in `useSidebarSectionsUiStore` (`focus`, set by `focusSidebarSection`, cleared by `clearSidebarFocus`): `resolveVisibleSidebarSections` then returns that one section, so membership, facts and rows are the ones a saved section gets. The focus is the *Waiting on me* template (`sessionsFilterFocus`, needs an answer or unread) with `hideWhenEmpty` off, so an empty result still shows the section and its empty row. It is never saved: the phone sheet shows it as a chip that clears it, and closing the sheet or the tablet sidebar clears it too, so a later open shows the whole list.
++`openchamber://sessions?filter=attention` (the *Waiting on me* quick action and the iOS widget's attention link) opens the phone's session list on the sessions waiting on the user. `useSidebarSectionsUiStore` holds only which filter is on (`focus`, set by `focusSidebarSection`, cleared by `clearSidebarFocus`); the list builds the section from it on each render (`attentionFocusSection`, the *Waiting on me* template under the fixed id `focus-attention`, needs an answer or unread, `hideWhenEmpty` off), so its name follows the current language. `resolveVisibleSidebarSections` then returns that one section, marked `focus`, so membership, facts and rows are the ones a saved section gets, with two differences:
++
++- It lists Chats too. A saved section leaves Chats to the Chats section, but the focus replaces that section, and the widget's count includes Chats.
++- Until the session list has loaded once, an empty result says "Loading sessions…" or that the read failed, never "Nothing here yet".
++
++It is never saved, and neither is its heading's collapse (`useSessionProjectViewState` leaves the `focus-attention` key out of storage). The phone sheet shows it as a chip that clears it, hidden while a search query is typed because search results list every session; a new attention link clears the search, so the filter it asked for is what shows. Closing the sheet or the tablet sidebar clears the focus, and so does switching to another server; a transport change on the same server keeps it.
 +
  ### Why the built-in sections keep their show toggles
  
  Older clients read `sidebarShowPinnedSection` and its siblings. Keeping them as
 diff --git a/packages/ui/src/components/session/sidebar/sections/sectionActions.ts b/packages/ui/src/components/session/sidebar/sections/sectionActions.ts
-index 378fcf61a..e55dfbe14 100644
+index 378fcf61a..c7376c6e3 100644
 --- a/packages/ui/src/components/session/sidebar/sections/sectionActions.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/sectionActions.ts
-@@ -1,4 +1,5 @@
+@@ -1,6 +1,12 @@
++import React from 'react';
  import { create } from 'zustand';
 +import { useShallow } from 'zustand/react/shallow';
  import { updateDesktopSettings } from '@/lib/persistence';
++import { useI18n } from '@/lib/i18n';
++import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
++import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
  import {
++  attentionFocusSection,
    createSidebarSectionId,
-@@ -23,6 +24,7 @@ type SidebarSectionsUiState = {
+   EMPTY_SIDEBAR_SECTION_FILTER,
+   SIDEBAR_PIN_LISTS_MAX,
+@@ -23,6 +29,7 @@ type SidebarSectionsUiState = {
    draftMatchCount: number | null;
    pinListRequest: PinListRequest | null;
    pinToRequest: PinToRequest | null;
-+  focus: CustomSidebarSection | null;
++  focus: { filter: 'attention' } | null;
  };
  
  export const useSidebarSectionsUiStore = create<SidebarSectionsUiState>(() => ({
-@@ -33,14 +35,25 @@ export const useSidebarSectionsUiStore = create<SidebarSectionsUiState>(() => ({
+@@ -33,14 +40,30 @@ export const useSidebarSectionsUiStore = create<SidebarSectionsUiState>(() => ({
    draftMatchCount: null,
    pinListRequest: null,
    pinToRequest: null,
 +  focus: null,
  }));
  
-+export const useSidebarSectionsView = () => useSidebarSectionsUiStore(useShallow((state) => ({
-+  draft: state.draft,
-+  draftIsNew: state.draftIsNew,
-+  focus: state.focus,
-+})));
++export const useSidebarSectionsView = () => {
++  const { t } = useI18n();
++  const { draft, draftIsNew, focus } = useSidebarSectionsUiStore(useShallow((state) => ({ draft: state.draft, draftIsNew: state.draftIsNew, focus: state.focus })));
++  const focusPending = useGlobalSessionsStore((state): 'loading' | 'failed' | undefined => (state.hasLoaded ? undefined : state.status === 'error' ? 'failed' : 'loading'));
++  const focusSection = React.useMemo(() => (focus ? attentionFocusSection(t('sessions.sidebar.sections.template.waiting')) : null), [focus, t]);
++  return { draft, draftIsNew, focus: focusSection, focusPending };
++};
 +
  export const openSectionsManager = (): void => useSidebarSectionsUiStore.setState({ managerOpen: true });
  export const closeSectionsManager = (): void => useSidebarSectionsUiStore.setState({ managerOpen: false, pagesListOpen: false, draft: null, draftIsNew: false, draftMatchCount: null });
@@ -781,25 +900,28 @@ index 378fcf61a..e55dfbe14 100644
  export const closeSidebarPagesList = (): void => useSidebarSectionsUiStore.setState({ pagesListOpen: false });
  export const editSection = (section: CustomSidebarSection, isNew: boolean): void => useSidebarSectionsUiStore.setState({ managerOpen: true, pagesListOpen: false, draft: section, draftIsNew: isNew });
  export const updateSectionDraft = (draft: CustomSidebarSection): void => useSidebarSectionsUiStore.setState({ draft });
-+export const focusSidebarSection = (section: CustomSidebarSection): void => useSidebarSectionsUiStore.setState({ focus: section });
++export const focusSidebarSection = (filter: 'attention'): void => useSidebarSectionsUiStore.setState({ focus: { filter } });
 +export const clearSidebarFocus = (): void => {
 +  if (useSidebarSectionsUiStore.getState().focus) useSidebarSectionsUiStore.setState({ focus: null });
 +};
++subscribeRuntimeEndpointChanged(({ runtimeKey, previousRuntimeKey }) => {
++  if (runtimeKey !== previousRuntimeKey) clearSidebarFocus();
++});
  export const discardSectionDraft = (): void => useSidebarSectionsUiStore.setState({ draft: null, draftIsNew: false, draftMatchCount: null });
  
  export const requestNewPinList = (pin: (listId: string) => void): void => useSidebarSectionsUiStore.setState({ pinListRequest: { pin } });
 diff --git a/packages/ui/src/components/session/sidebar/sections/sectionMembership.test.ts b/packages/ui/src/components/session/sidebar/sections/sectionMembership.test.ts
-index 2684f8c22..6eaaf06b7 100644
+index 2684f8c22..4fbfe1adf 100644
 --- a/packages/ui/src/components/session/sidebar/sections/sectionMembership.test.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/sectionMembership.test.ts
 @@ -1,5 +1,5 @@
  import { describe, expect, test } from 'bun:test';
 -import { EMPTY_SIDEBAR_SECTION_FILTER, type CustomSidebarSection, type SidebarWorkFacts } from '@/lib/sidebarSections';
-+import { EMPTY_SIDEBAR_SECTION_FILTER, sessionsFilterFocus, type CustomSidebarSection, type SidebarWorkFacts } from '@/lib/sidebarSections';
++import { attentionFocusSection, EMPTY_SIDEBAR_SECTION_FILTER, type CustomSidebarSection, type SidebarWorkFacts } from '@/lib/sidebarSections';
  import type { SidebarWorkRef } from '../works/sidebarWorks';
  import { isChatListedInPinSections, resolveSidebarSectionMembership, resolveVisibleSidebarSections, type VisibleSidebarSection } from './sectionMembership';
  
-@@ -179,3 +179,45 @@ describe('isChatListedInPinSections', () => {
+@@ -179,3 +179,47 @@ describe('isChatListedInPinSections', () => {
      expect(listed([{ kind: 'chats' }, { kind: 'work', claims: false }], 'pinned')).toBe(false);
    });
  });
@@ -818,37 +940,48 @@ index 2684f8c22..6eaaf06b7 100644
 +    pages: false,
 +  });
 +
-+  test('only filter=attention focuses the list, on the Waiting on me template, and it stays when empty', () => {
-+    const focus = sessionsFilterFocus('attention', 'Waiting on me');
-+    expect(focus?.name).toBe('Waiting on me');
-+    expect(focus?.filter.states).toEqual(['needs-answer', 'unread']);
-+    expect(focus?.hideWhenEmpty).toBe(false);
-+    expect(sessionsFilterFocus('recent', 'Waiting on me')).toBeNull();
-+    expect(sessionsFilterFocus(undefined, 'Waiting on me')).toBeNull();
++  test('the focus is the Waiting on me template under one fixed id, and it stays when empty', () => {
++    const focus = attentionFocusSection('Waiting on me');
++    expect(focus.name).toBe('Waiting on me');
++    expect(focus.filter.states).toEqual(['needs-answer', 'unread']);
++    expect(focus.hideWhenEmpty).toBe(false);
++    expect(attentionFocusSection('En attente').id).toBe(focus.id);
 +  });
 +
 +  test('a focused list shows that one section and nothing else', () => {
-+    const focus = sessionsFilterFocus('attention', 'Waiting on me')!;
-+    expect(visibleWith(focus)).toEqual([{ kind: 'custom', section: focus, preview: false }]);
++    const focus = attentionFocusSection('Waiting on me');
++    expect(visibleWith(focus)).toEqual([{ kind: 'custom', section: focus, preview: false, focus: true }]);
 +    expect(visibleWith(null).map((entry) => entry.kind)).toEqual(['chats', 'pinned', 'custom', 'work', 'projects']);
 +  });
 +
-+  test('it lists the works waiting on an answer or unread, and no other', () => {
-+    const focus = sessionsFilterFocus('attention', 'Waiting on me')!;
-+    const waiting = new Map([['a', { needsAnswer: true }], ['b', { unread: true }], ['c', { running: true }]]);
++  test('it lists the works and chats waiting on an answer or unread, where a saved section leaves chats to Chats', () => {
++    const focus = attentionFocusSection('Waiting on me');
++    const saved = { ...focus, id: 'saved' };
++    const waiting = new Map([['a', { needsAnswer: true }], ['b', { unread: true }], ['c', { running: true }], ['chat', { unread: true }]]);
 +    const result = resolveSidebarSectionMembership({
-+      sections: [custom(focus)], pinned: [], work: [], isPinned: () => false,
-+      all: [ref('a'), ref('b'), ref('c', 'p2')], projectIds: new Set(['p1', 'p2']),
++      sections: [...visibleWith(focus), custom(saved)], pinned: [], work: [], isPinned: () => false,
++      all: [ref('a'), ref('b'), ref('c', 'p2'), { kind: 'session', key: 'session:chat', projectId: null, rootSessionId: 'chat', chat: true }],
++      projectIds: new Set(['p1', 'p2']),
 +      factsOf: (work) => facts({ ...(work.kind === 'session' ? waiting.get(work.rootSessionId) : undefined), projectId: work.projectId }),
 +      now: 1_000,
 +    });
-+    expect(result.custom.get(focus.id)?.map((work) => work.key)).toEqual(['session:a', 'session:b']);
++    expect(result.custom.get(focus.id)?.map((work) => work.key)).toEqual(['session:a', 'session:b', 'session:chat']);
++    expect(result.custom.get('saved')?.map((work) => work.key)).toEqual(['session:a', 'session:b']);
 +  });
 +});
 diff --git a/packages/ui/src/components/session/sidebar/sections/sectionMembership.ts b/packages/ui/src/components/session/sidebar/sections/sectionMembership.ts
-index d829d8649..5f4380b95 100644
+index d829d8649..b93205605 100644
 --- a/packages/ui/src/components/session/sidebar/sections/sectionMembership.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/sectionMembership.ts
+@@ -15,7 +15,7 @@ export type VisibleSidebarSection =
+   | { kind: 'chats' }
+   | { kind: 'pinned'; claims: boolean }
+   | { kind: 'work'; claims: boolean }
+-  | { kind: 'custom'; section: CustomSidebarSection; preview: boolean }
++  | { kind: 'custom'; section: CustomSidebarSection; preview: boolean; focus?: true }
+   | { kind: 'projects' };
+ 
+ export const resolveVisibleSidebarSections = ({
 @@ -23,6 +23,7 @@ export const resolveVisibleSidebarSections = ({
    hiddenSections,
    draft,
@@ -868,12 +1001,69 @@ index d829d8649..5f4380b95 100644
    customSections: boolean;
    pages: boolean;
  }): VisibleSidebarSection[] => {
-+  if (customSections && focus) return [{ kind: 'custom', section: focus, preview: false }];
++  if (customSections && focus) return [{ kind: 'custom', section: focus, preview: false, focus: true }];
    const entries: SidebarSectionEntry[] = [...sections];
    if (customSections && draft && draftIsNew) {
      const pinnedIndex = entries.findIndex((entry) => entry.kind === 'builtin' && entry.id === 'pinned');
+@@ -138,7 +141,7 @@ export const resolveSidebarSectionMembership = ({
+         }
+         const { filter } = definition;
+         const refs = hasSidebarSectionConditions(filter)
+-          ? all.filter((ref) => (filter.pins.length > 0 || !isChatWork(ref)) && matchesSidebarSectionFilter(filter, factsOf(ref), now))
++          ? all.filter((ref) => (filter.pins.length > 0 || section.focus || !isChatWork(ref)) && matchesSidebarSectionFilter(filter, factsOf(ref), now))
+           : [];
+         custom.set(definition.id, refs);
+         if (takesFromWork(filter)) for (const ref of refs) takenFromWork.add(ref.key);
+diff --git a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
+index 2bd5eed1f..fa309570f 100644
+--- a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
++++ b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
+@@ -356,6 +356,12 @@ describe('buildSessionSidebarRowModel', () => {
+     const rows = buildSessionSidebarRowModel(input).rows;
+     expect(rows[0]).toMatchObject({ kind: 'activity-header', activityKey: 'section:s1' });
+     expect(rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section' });
++
++    input.blocks = [{ kind: 'custom', id: 's1', name: 'Today', entries: [], hideWhenEmpty: false, preview: false, pending: 'loading' }, { kind: 'projects' }];
++    expect(buildSessionSidebarRowModel(input).rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section-loading' });
++
++    input.blocks = [{ kind: 'custom', id: 's1', name: 'Today', entries: [], hideWhenEmpty: false, preview: false, pending: 'failed' }, { kind: 'projects' }];
++    expect(buildSessionSidebarRowModel(input).rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section-failed' });
+   });
+ 
+   test('an empty group of projects shows its caption only when kept', () => {
+diff --git a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
+index 757dbe8c8..d7902ba03 100644
+--- a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
++++ b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
+@@ -45,7 +45,7 @@ export type SessionSidebarBlock =
+   | { kind: 'chats' }
+   | { kind: 'pinned' }
+   | { kind: 'work' }
+-  | { kind: 'custom'; id: string; name: string; entries: readonly SessionSidebarWorkEntry[]; hideWhenEmpty: boolean; preview: boolean }
++  | { kind: 'custom'; id: string; name: string; entries: readonly SessionSidebarWorkEntry[]; hideWhenEmpty: boolean; preview: boolean; pending?: 'loading' | 'failed' }
+   | { kind: 'project-group'; id: string; name: string; projectIds: readonly string[]; hideWhenEmpty: boolean; preview: boolean }
+   | { kind: 'projects'; excludedProjectIds?: ReadonlySet<string> };
+ 
+@@ -83,7 +83,7 @@ export type SessionSidebarRow =
+   | (RowBase & { kind: 'session'; node: SessionNode; blockingBadgeSessionScopes?: readonly BlockingBadgeSessionScope[]; depth: number; ownsWork: boolean; projectId: string | null; ownerProjectId: string | null; groupDirectory: string | null; ownerKey: string | null; selectionScopeKey: string | null; archived: boolean; renderContext: SessionSidebarRenderContext; secondaryMeta: SessionSidebarActivityItem['secondaryMeta']; detailed?: boolean; expanded?: boolean; repeat?: boolean })
+   | (RowBase & { kind: 'draft'; draft: SessionDraft; depth: number; projectId: string | null; mixed: boolean; detailed: boolean })
+   | (RowBase & { kind: 'run'; run: MultiRunSummary; depth: number; laneNodes: readonly SessionNode[]; blockingSessionIds: readonly string[]; projectId: string | null; projectLabel: string | null; groupDirectory: string | null; renderContext: SessionSidebarRenderContext; expansionKey: string; expanded: boolean; detailed: boolean })
+-  | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived' | 'section'; depth?: number })
++  | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived' | 'section' | 'section-loading' | 'section-failed'; depth?: number })
+   | (RowBase & { kind: 'status'; status: SessionSidebarGroupStatus; group: SessionGroup; groupKey: string; depth?: number; flat?: boolean; detailed?: boolean })
+   | (RowBase & { kind: 'show-control'; more: boolean; fewer: boolean; hiddenNodes: SessionNode[]; containerKey: string; currentCount: number; requestedCount: number; increment: number; depth?: number; flat?: boolean; detailed?: boolean })
+   | (RowBase & { kind: 'page'; pageId: string; open: boolean })
+@@ -1001,7 +1001,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
+     const collapsed = appendActivityHeader(activityKey, { label: block.name, preview: block.preview });
+     if (collapsed) return;
+     if (entries.length === 0) {
+-      push({ kind: 'empty', key: `activity:${activityKey}:empty`, estimateSize: STATUS_ESTIMATE, emptyKind: 'section' });
++      push({ kind: 'empty', key: `activity:${activityKey}:empty`, estimateSize: STATUS_ESTIMATE, emptyKind: block.pending ? `section-${block.pending}` : 'section' });
+       return;
+     }
+     appendWorkEntries(entries, `activity:${activityKey}`, `activity:${activityKey}`, true);
 diff --git a/packages/ui/src/lib/i18n/messages/ar.ts b/packages/ui/src/lib/i18n/messages/ar.ts
-index 9a1929cb9..6415c0585 100644
+index e8c064caf..ce2830272 100644
 --- a/packages/ui/src/lib/i18n/messages/ar.ts
 +++ b/packages/ui/src/lib/i18n/messages/ar.ts
 @@ -386,6 +386,7 @@ export const dict: Record<I18nKey, string> = {
@@ -885,7 +1075,7 @@ index 9a1929cb9..6415c0585 100644
    'mobile.header.activeSession': 'الجلسة النشطة',
    'mobile.header.noSession': 'لا توجد جلسة نشطة',
 diff --git a/packages/ui/src/lib/i18n/messages/de.ts b/packages/ui/src/lib/i18n/messages/de.ts
-index dfc68141f..643e5a6aa 100644
+index d99e78ba9..86e784f18 100644
 --- a/packages/ui/src/lib/i18n/messages/de.ts
 +++ b/packages/ui/src/lib/i18n/messages/de.ts
 @@ -425,6 +425,7 @@ export const dict = {
@@ -897,7 +1087,7 @@ index dfc68141f..643e5a6aa 100644
    'mobile.header.activeSession': 'Aktive Sitzung',
    'mobile.header.noSession': 'Keine aktive Sitzung',
 diff --git a/packages/ui/src/lib/i18n/messages/en.ts b/packages/ui/src/lib/i18n/messages/en.ts
-index 0e096e54b..3b4eb914d 100644
+index 8fb66502c..7578f029a 100644
 --- a/packages/ui/src/lib/i18n/messages/en.ts
 +++ b/packages/ui/src/lib/i18n/messages/en.ts
 @@ -472,6 +472,7 @@ export const dict = {
@@ -909,7 +1099,7 @@ index 0e096e54b..3b4eb914d 100644
    'mobile.header.activeSession': 'Active session',
    'mobile.header.noSession': 'No active session',
 diff --git a/packages/ui/src/lib/i18n/messages/es.ts b/packages/ui/src/lib/i18n/messages/es.ts
-index 161f78554..65b5f3c61 100644
+index 103caa7c7..523ff2007 100644
 --- a/packages/ui/src/lib/i18n/messages/es.ts
 +++ b/packages/ui/src/lib/i18n/messages/es.ts
 @@ -483,6 +483,7 @@ export const dict: Record<I18nKey, string> = {
@@ -921,10 +1111,10 @@ index 161f78554..65b5f3c61 100644
    "mobile.header.activeSession": "Sesión activa",
    "mobile.header.noSession": "No hay sesión activa",
 diff --git a/packages/ui/src/lib/i18n/messages/fr.ts b/packages/ui/src/lib/i18n/messages/fr.ts
-index ae7188a77..ebe9556e8 100644
+index d1d493825..cc4a6aae6 100644
 --- a/packages/ui/src/lib/i18n/messages/fr.ts
 +++ b/packages/ui/src/lib/i18n/messages/fr.ts
-@@ -3483,6 +3483,7 @@ export const dict = {
+@@ -3488,6 +3488,7 @@ export const dict = {
    'mobile.sessions.showMore': 'Afficher {count} de plus',
    'mobile.sessions.search.section.archived': 'Archivées',
    'mobile.sessions.clearSearchAria': 'Effacer la recherche',
@@ -933,7 +1123,7 @@ index ae7188a77..ebe9556e8 100644
    'mobile.header.activeSession': 'Session active',
    'mobile.header.noSession': 'Aucune session active',
 diff --git a/packages/ui/src/lib/i18n/messages/he.ts b/packages/ui/src/lib/i18n/messages/he.ts
-index 06d20d41a..eaadbf280 100644
+index 0d2c7f229..d0f3490de 100644
 --- a/packages/ui/src/lib/i18n/messages/he.ts
 +++ b/packages/ui/src/lib/i18n/messages/he.ts
 @@ -385,6 +385,7 @@ export const dict = {
@@ -945,7 +1135,7 @@ index 06d20d41a..eaadbf280 100644
    'mobile.header.activeSession': 'הפעלה פעילה',
    'mobile.header.noSession': 'אין הפעלה פעילה',
 diff --git a/packages/ui/src/lib/i18n/messages/ja.ts b/packages/ui/src/lib/i18n/messages/ja.ts
-index a75728a43..07f73dda5 100644
+index 023921479..769da067e 100644
 --- a/packages/ui/src/lib/i18n/messages/ja.ts
 +++ b/packages/ui/src/lib/i18n/messages/ja.ts
 @@ -473,6 +473,7 @@ export const dict: Record<I18nKey, string> = {
@@ -957,7 +1147,7 @@ index a75728a43..07f73dda5 100644
    'mobile.header.activeSession': 'アクティブなセッション',
    'mobile.header.noSession': 'アクティブなセッションがありません',
 diff --git a/packages/ui/src/lib/i18n/messages/ko.ts b/packages/ui/src/lib/i18n/messages/ko.ts
-index c0def37d2..fd2bbb1b2 100644
+index 531a94abf..f10cf47d8 100644
 --- a/packages/ui/src/lib/i18n/messages/ko.ts
 +++ b/packages/ui/src/lib/i18n/messages/ko.ts
 @@ -473,6 +473,7 @@ export const dict: Record<I18nKey, string> = {
@@ -969,7 +1159,7 @@ index c0def37d2..fd2bbb1b2 100644
    'mobile.header.activeSession': '활성 세션',
    'mobile.header.noSession': '활성 세션 없음',
 diff --git a/packages/ui/src/lib/i18n/messages/nl.ts b/packages/ui/src/lib/i18n/messages/nl.ts
-index 50e8873f3..1e68cf0a9 100644
+index d5d136afa..b66ef0d5c 100644
 --- a/packages/ui/src/lib/i18n/messages/nl.ts
 +++ b/packages/ui/src/lib/i18n/messages/nl.ts
 @@ -472,6 +472,7 @@ export const dict = {
@@ -981,7 +1171,7 @@ index 50e8873f3..1e68cf0a9 100644
    'mobile.header.activeSession': 'Actieve sessie',
    'mobile.header.noSession': 'Geen actieve sessie',
 diff --git a/packages/ui/src/lib/i18n/messages/pl.ts b/packages/ui/src/lib/i18n/messages/pl.ts
-index ef3c00395..559f090fd 100644
+index a4e804e0c..3062e896c 100644
 --- a/packages/ui/src/lib/i18n/messages/pl.ts
 +++ b/packages/ui/src/lib/i18n/messages/pl.ts
 @@ -474,6 +474,7 @@ export const dict: Record<I18nKey, string> = {
@@ -993,7 +1183,7 @@ index ef3c00395..559f090fd 100644
    'mobile.header.activeSession': 'Aktywna sesja',
    'mobile.header.noSession': 'Brak aktywnej sesji',
 diff --git a/packages/ui/src/lib/i18n/messages/pt-BR.ts b/packages/ui/src/lib/i18n/messages/pt-BR.ts
-index 191631775..0e759314a 100644
+index 12a27699b..4e6bdb717 100644
 --- a/packages/ui/src/lib/i18n/messages/pt-BR.ts
 +++ b/packages/ui/src/lib/i18n/messages/pt-BR.ts
 @@ -483,6 +483,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1005,7 +1195,7 @@ index 191631775..0e759314a 100644
    "mobile.header.activeSession": "Sessão ativa",
    "mobile.header.noSession": "Nenhuma sessão ativa",
 diff --git a/packages/ui/src/lib/i18n/messages/tr.ts b/packages/ui/src/lib/i18n/messages/tr.ts
-index b4cc8b478..2644320df 100644
+index 3e7862301..1f43fa231 100644
 --- a/packages/ui/src/lib/i18n/messages/tr.ts
 +++ b/packages/ui/src/lib/i18n/messages/tr.ts
 @@ -396,6 +396,7 @@ export const dict = {
@@ -1017,7 +1207,7 @@ index b4cc8b478..2644320df 100644
    'mobile.header.activeSession': 'Etkin session',
    'mobile.header.noSession': 'Etkin session yok',
 diff --git a/packages/ui/src/lib/i18n/messages/uk.ts b/packages/ui/src/lib/i18n/messages/uk.ts
-index 1ea274141..921356bbf 100644
+index 8f1af7705..385f9945d 100644
 --- a/packages/ui/src/lib/i18n/messages/uk.ts
 +++ b/packages/ui/src/lib/i18n/messages/uk.ts
 @@ -483,6 +483,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1029,7 +1219,7 @@ index 1ea274141..921356bbf 100644
    "mobile.header.activeSession": "Активна сесія",
    "mobile.header.noSession": "Немає активної сесії",
 diff --git a/packages/ui/src/lib/i18n/messages/zh-CN.ts b/packages/ui/src/lib/i18n/messages/zh-CN.ts
-index e126f127a..0192d1080 100644
+index 7c54d7cca..409a18f2b 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-CN.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-CN.ts
 @@ -473,6 +473,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1041,7 +1231,7 @@ index e126f127a..0192d1080 100644
    'mobile.header.activeSession': '活动会话',
    'mobile.header.noSession': '无活动会话',
 diff --git a/packages/ui/src/lib/i18n/messages/zh-TW.ts b/packages/ui/src/lib/i18n/messages/zh-TW.ts
-index 76a8adbf2..dd54fc6d3 100644
+index a0bcdcd96..001c31475 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-TW.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-TW.ts
 @@ -473,6 +473,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1053,14 +1243,16 @@ index 76a8adbf2..dd54fc6d3 100644
    'mobile.header.activeSession': '作用中會話',
    'mobile.header.noSession': '沒有作用中會話',
 diff --git a/packages/ui/src/lib/sidebarSections.ts b/packages/ui/src/lib/sidebarSections.ts
-index 24de64a6c..3ec3b8e5c 100644
+index 24de64a6c..0d05712f3 100644
 --- a/packages/ui/src/lib/sidebarSections.ts
 +++ b/packages/ui/src/lib/sidebarSections.ts
-@@ -296,3 +296,7 @@ export const createSidebarSectionFromTemplate = (template: SidebarSectionTemplat
+@@ -296,3 +296,9 @@ export const createSidebarSectionFromTemplate = (template: SidebarSectionTemplat
      case 'blank': return base;
    }
  };
 +
-+export const sessionsFilterFocus = (filter: 'all' | 'attention' | 'recent' | undefined, waitingName: string): CustomSidebarSection | null => (
-+  filter === 'attention' ? { ...createSidebarSectionFromTemplate('waiting', waitingName), hideWhenEmpty: false } : null
-+);
++export const ATTENTION_FOCUS_SECTION_ID = 'focus-attention';
++
++export const attentionFocusSection = (name: string): CustomSidebarSection => ({
++  ...createSidebarSectionFromTemplate('waiting', name), id: ATTENTION_FOCUS_SECTION_ID, hideWhenEmpty: false,
++});

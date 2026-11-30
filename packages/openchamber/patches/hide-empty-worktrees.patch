@@ -22,47 +22,50 @@ index 8a4f4afb4..2f7357a9d 100644
        {item('subagents', 'sessions.sidebar.header.displayMode.showSubagents', showSubagentSessions, () => {
          setShowSubagentSessions(!showSubagentSessions);
          void updateDesktopSettings({ sidebarShowSubagentSessions: !showSubagentSessions });
-diff --git a/packages/ui/src/components/session/SessionSidebar.tsx b/packages/ui/src/components/session/SessionSidebar.tsx
-index b8683225e..1cf806376 100644
---- a/packages/ui/src/components/session/SessionSidebar.tsx
-+++ b/packages/ui/src/components/session/SessionSidebar.tsx
-@@ -462,6 +462,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
-   }
- 
-   const showArchivedSessions = useSessionDisplayStore((state) => state.showArchivedSessions);
-+  const hideEmptyWorktrees = useSessionDisplayStore((state) => state.hideEmptyWorktrees);
-   const storedProjectSortOrder = useSessionDisplayStore((state) => state.projectSortOrder);
-   const projectSortOrder = storedProjectSortOrder;
-   const manualProjectOrder = useProjectsStore((state) => state.manualProjectOrder);
-@@ -702,6 +703,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
-         mobileVariant,
-         hideDirectoryControls,
-         showOnlyMainWorkspace,
-+        hideEmptyWorktrees,
-         isDesktopShellRuntime,
-         projectSortOrder,
-         emptyState,
 diff --git a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-index c21d9cf38..fe67c86c7 100644
+index acceb85eb..b654b90ef 100644
 --- a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-@@ -674,6 +674,15 @@ may replace that agent-owned seed. A session with explicit `workTitle.by: 'user'
+@@ -674,6 +674,38 @@ may replace that agent-owned seed. A session with explicit `workTitle.by: 'user'
  keeps user ownership in the worktree. No marker is required to seed the title.
  A move onto a branch that already exists keeps that branch's name.
  
 +"Hide worktrees with no sessions" in the display menu
 +(`hideEmptyWorktrees`, `sidebarHideEmptyWorktrees`, off by default, one value
 +for every surface) leaves out worktree rows that hold nothing: no session, no
-+draft (stored or still open in its composer), no pin, no archived session, and
-+none being removed. The setting only takes the row away; a search for the
-+worktree's name still lists it, and the worktree is still there for a new
-+session. Off by default, so a worktree made outside the app stays visible
-+until the user asks it away.
++draft (stored or still open in its composer), no pin, no archived session, no
++folder, and none being removed. A session counts by the checkout that owns it
++(`ownership.bySessionId`, which walks up from a subfolder), not by the row it
++renders under: a multi-run lane lists under the project root and an archived
++session in a subfolder anchors nowhere, yet both keep their worktree. Nothing
++is hidden until the global session read has completed (`hasLoaded`), because a
++directory bootstrap marks a group `ready` with active sessions only and the
++archives arrive with the global read. A worktree whose sessions have not loaded
++yet, or whose load failed (`groupStatusByKey` other than `ready`), stays listed:
++an empty list is only empty once its read is complete, and a failed one keeps
++its status row and its Grant access button. The setting only takes the sidebar row away; the worktree
++itself is untouched. Off by default, so a worktree made outside the app stays
++visible until the user asks it away.
++
++`works/useWorktreeVisibility.ts` computes the hidden set
++(`hiddenWorktreeGroupKeys`, each work tested by `isEmptyWorktreeWork` in
++`works/sidebarWorks.ts`) and every list in `SessionProjectCollection` reads
++it: In work, the list by time, the custom sections' candidates and the PR
++lookups of both groupings. The hook reads the group load statuses, so
++`useSidebarGroupStatus` runs above it, on the unfiltered sections. The row model gets the project sections with those groups taken out
++(`withoutHiddenWorktrees`), so a hidden worktree has no header in its project
++and none in the folders above a list by time, while the folder itself stays.
++A project whose groups were all hidden leaves with them, since its header would
++sit over nothing. The open composer counts as a draft before anything is typed,
++because the app creates a worktree for a task and opens its composer at once;
++that worktree is in use. During a search the set is empty, so search results do
++not depend on the setting; a search lists sessions, and a worktree without one
++never shows there either way. The main workspace is never hidden.
 +
  ### Spaces
  
  An isolated space is a work like a worktree (`isGroupWork`, maintainer
-@@ -739,8 +748,8 @@ time, everything else groups by project); the phone follows the same
+@@ -739,8 +771,8 @@ time, everything else groups by project); the phone follows the same
  setting, and VS Code always groups by project. The display menu (the header's
  "…", titled Display mode) opens with Select sessions, then Grouping, then
  (grouped by project) the project sort and project display, Detailed rows,
@@ -74,86 +77,56 @@ index c21d9cf38..fe67c86c7 100644
  is disabled while none is unread. Customize sections is its own header button
  (`list-settings`), shown where the manager is (`showSectionControls`); a click
 diff --git a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-index e5dd3b2e4..3ea17d3cf 100644
+index e09c2e76a..67ddb5c98 100644
 --- a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 +++ b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-@@ -65,7 +65,7 @@ import { useSidebarAttentionFacts, useSidebarClocks, useSidebarLiveFacts, useSid
+@@ -64,7 +64,7 @@ import { buildSidebarWorkFacts } from '../sections/workFacts';
+ import { useSidebarClocks, useSidebarLiveFacts, useSidebarPlanSessions } from '../sections/useSidebarLiveFacts';
  import { useSidebarSectionsUiStore, useSidebarSectionsView } from '../sections/sectionActions';
  import { DEFAULT_PIN_LIST, sidebarSectionReadsLiveState, sidebarSectionReadsPlans, type SidebarWorkFacts } from '@/lib/sidebarSections';
- import { useRemovingWorktreePaths } from '@/lib/worktrees/worktreeRemovalState';
--import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, orderInWorkWorksByAttention, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
-+import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isEmptyWorktreeWork, isGroupWork, orderInWorkWorks, orderInWorkWorksByAttention, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
+-import { useRemovingWorktreePaths } from '@/lib/worktrees/worktreeRemovalState';
++import { useWorktreeVisibility } from '../works/useWorktreeVisibility';
+ import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
  import { buildTimelineEntries } from './timelineEntries';
- import { getSessionLifecycleOrderValue } from '@/sync/session-ordering';
- import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
-@@ -95,6 +95,7 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
- const NO_REVEALED_SECTIONS: ReadonlySet<SearchResultSection> = new Set();
- const EMPTY_SEARCH_LOCATIONS = new Map<string, SidebarSessionLocation>();
- const EMPTY_SEARCH_PROJECTS = new Map<string, ConversationResultProject>();
-+const EMPTY_GROUP_KEYS: ReadonlySet<string> = new Set();
- const NO_DRAFTS: readonly SessionDraft[] = [];
- const NO_PLAN_PROJECTS: readonly { id: string; path: string }[] = [];
- type ZoneWorks = { pinned: readonly Session[]; pinnedWorktrees: readonly SidebarWorkRef[]; work: readonly SidebarWorkRef[] };
-@@ -135,6 +136,8 @@ type SessionProjectCollectionProps = {
-     mobileVariant: boolean;
-     hideDirectoryControls: boolean;
-     showOnlyMainWorkspace: boolean;
-+    /** Worktree works with nothing in them stay out of every list. */
-+    hideEmptyWorktrees: boolean;
-     isDesktopShellRuntime: boolean;
-     projectSortOrder: import('@/stores/useSessionDisplayStore').ProjectSortOrder;
-     emptyState: React.ReactNode;
-@@ -571,6 +574,27 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-     return Boolean(root && isSessionPinned(collection.pinnedSessionIds, root.directory, root.id));
-   }, [collection.pinnedSessionIds, collection.sessionById]);
-   useClosePinnedWork({ orderedSessions: collection.orderedSessions, pinnedSessionIds: collection.pinnedSessionIds, sessionRootIndex, workIndex, isPinnedWork });
-+  // Worktree works with nothing in them, by group key, while the display
-+  // setting hides them. A draft, a pin, an archived session or a removal in
-+  // flight keeps a worktree listed; its folders and its search matches stay
-+  // reachable because only the rows leave.
-+  const hiddenWorktreeGroupKeys = React.useMemo((): ReadonlySet<string> => {
-+    // A search still finds an empty worktree by its name: only ordinary lists
-+    // leave it out.
-+    if (!view.hideEmptyWorktrees || view.hasSessionSearchQuery) return EMPTY_GROUP_KEYS;
-+    const draftGroupKeys = new Set(draftPlacement.byGroupKey.keys());
-+    // The app creates a worktree for a task and opens its composer before
-+    // anything is typed; that draft is not stored yet, and the worktree it
-+    // waits in must stay listed.
-+    const hasOpenDraftIn = (directory: string | null): boolean => (
-+      Boolean(openDraftDirectory) && isPathWithinProject(openDraftDirectory, normalizePath(directory))
-+    );
-+    const keys = new Set<string>();
-+    for (const ref of workIndex.groupWorks) {
-+      if (isEmptyWorktreeWork(ref, { draftGroupKeys, archiveAnchors: worktreeArchive.anchors, removingDirectories: removingWorktreePaths, hasOpenDraftIn })) keys.add(ref.key);
-+    }
-+    return keys;
-+  }, [draftPlacement, openDraftDirectory, removingWorktreePaths, view.hasSessionSearchQuery, view.hideEmptyWorktrees, workIndex, worktreeArchive]);
-   // Which root folder holds each session and worktree: the Folder condition,
-   // the list by time and the work facts read it.
-   const folderByMember = React.useMemo(() => {
-@@ -630,7 +654,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-       ? orderInWorkWorksByAttention(
-         orderInWorkWorks(getTimeOrderedSessions(), workIndex, sessionRootIndex, isChatDirectoryPath),
-         (ref) => buildInWorkAttention(ref, inWorkAttentionContext),
--      ).filter((ref) => pinnedInWork || !isPinnedWork(ref))
-+      ).filter((ref) => (pinnedInWork || !isPinnedWork(ref)) && !hiddenWorktreeGroupKeys.has(ref.key))
+ import { useInWorkOrder } from '@/hooks/useInWorkOrder';
+@@ -552,7 +552,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+     }
+     return { byGroupKey, rootDrafts };
+   }, [projectSections, storedDrafts, topology.isVSCode]);
+-  const removingWorktreePaths = useRemovingWorktreePaths();
++  const { groupStatusByKey, bootstrapSnapshot } = useSidebarGroupStatus({
++    childStores,
++    sections: orderedSectionsForRender,
++    chatGroup,
++    canGrantAccess: canRequestNativeDirectoryAccess(),
++  });
++  const { removingWorktreePaths, hiddenWorktreeGroupKeys, listedSections } = useWorktreeVisibility({ workIndex, sessionOwners: ownership.bySessionId, draftGroupKeys: draftPlacement.byGroupKey, openDraftDirectory, groupStatusByKey, foldersMap, searching: view.hasSessionSearchQuery, sections: orderedSectionsForRender, authoritativeSections: projectSections });
+   const lastWorkKeysRef = React.useRef<readonly string[]>([]);
+   const holdProjects = React.useCallback((hold: boolean) => setHeldProjectOrder(hold && holdsProjectOrder ? shownProjectOrderRef.current : null), [holdsProjectOrder]);
+   const inWorkOrder = useInWorkOrder({ enabled: view.isVisible && showWork, sessionById: collection.sessionById, childrenMap: collection.childrenMap, shownKeysRef: lastWorkKeysRef, holdProjects });
+@@ -587,7 +593,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+         .sort((left, right) => (right.group.worktree?.pinnedAt ?? 0) - (left.group.worktree?.pinnedAt ?? 0))
+       : [];
+     const work = showWork
+-      ? inWorkOrder.rank(orderInWorkWorks(getTimeOrderedSessions(), workIndex, sessionRootIndex, isChatDirectoryPath)).filter((ref) => pinnedInWork || !isPinnedWork(ref))
++      ? inWorkOrder.rank(orderInWorkWorks(getTimeOrderedSessions(), workIndex, sessionRootIndex, isChatDirectoryPath)).filter((ref) => (pinnedInWork || !isPinnedWork(ref)) && !hiddenWorktreeGroupKeys.has(ref.key))
        : [];
      const begun = showWork
        ? workIndex.groupWorks.filter((ref) => ref.group.sessions.length === 0 && (pinnedInWork || !isPinnedWork(ref)) && !work.some((entry) => entry.key === ref.key) && (
-@@ -659,10 +683,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-       !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)))
+@@ -613,10 +619,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+       !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)) || (focusSection !== null && listedAsRoot(session, collection.nestedSessionIds, showSubagentSessions)))
      ), worktreeArchive.anchors, (session) => isChatDirectoryPath(session.directory) ? sessionRef(session) : undefined);
      const seen = new Set(all.map((ref) => ref.key));
 -    const unstarted = workIndex.groupWorks.filter((ref) => !seen.has(ref.key));
 +    const unstarted = workIndex.groupWorks.filter((ref) => !seen.has(ref.key) && !hiddenWorktreeGroupKeys.has(ref.key));
      const leads = (ref: SidebarWorkRef): boolean => ref.kind === 'group' && Boolean(ref.group.space && liveSpaceIds.has(ref.group.space.id));
      return { pinned, work: shownWork, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
--  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, heldWorkOrder, inWorkAttentionContext, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
-+  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, hiddenWorktreeGroupKeys, heldWorkOrder, inWorkAttentionContext, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
-   React.useEffect(() => {
-     shownWorkOrderRef.current = sectionCandidates.work.map((ref) => ref.key);
-   }, [sectionCandidates]);
-@@ -777,14 +801,17 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+-  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, focusSection, inWorkOrder, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
++  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, focusSection, hiddenWorktreeGroupKeys, inWorkOrder, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
+   const projectIds = React.useMemo(() => new Set(projectSections.map((section) => section.project.id)), [projectSections]);
+   const folderByMember = React.useMemo(() => {
+     const byMember = new Map<string, SidebarFolderMembership>();
+@@ -737,14 +743,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
        workIndex,
        archive: worktreeArchive,
        include: (session) => !session.time?.archived && !isChatDirectoryPath(session.directory),
@@ -167,23 +140,24 @@ index e5dd3b2e4..3ea17d3cf 100644
      });
 -  }, [collection.orderedSessions, collection.pinnedSessionIds, collection.sessionOrderRanks, draftPlacement, folderByMember, isPinnedWork, liveSpaceIds, membership.claimedKeys, membership.claimedProjectIds, timeGrouping, toWorkEntries, workIndex, worktreeArchive, zoneWorks]);
 +  }, [collection.orderedSessions, collection.pinnedSessionIds, collection.sessionOrderRanks, draftPlacement, folderByMember, hiddenWorktreeGroupKeys, isPinnedWork, liveSpaceIds, membership.claimedKeys, membership.claimedProjectIds, timeGrouping, toWorkEntries, workIndex, worktreeArchive, zoneWorks]);
-+  // What leaves its project for the sections: what a section takes, and
-+  // during a search also what a section only lists, so a search lists each
-+  // match once.
    const { movedSessionIds, movedGroupKeys } = React.useMemo(() => {
      const sessionIds: string[] = [];
      const groupKeys: string[] = [];
-@@ -865,7 +892,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+@@ -825,7 +831,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
      if (timeEntries) {
        if (!projectView.collapsedActivities.has('timeline')) {
          timeEntries.forEach(addEntry);
 -        for (const ref of workIndex.groupWorks) if (isFiledInFolder(ref, folderByMember)) addGroup(ref.group);
-+        // The folders above the list hold the rest.
 +        for (const ref of workIndex.groupWorks) if (isFiledInFolder(ref, folderByMember) && !hiddenWorktreeGroupKeys.has(ref.key)) addGroup(ref.group);
          for (const section of projectSections) {
            section.groups.find((group) => group.isMain)?.sessions.filter((node) => folderByMember.get(node.session.id)?.projectId === section.project.id).forEach(addNode);
          }
-@@ -879,7 +907,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+@@ -835,11 +841,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+     projectSections.forEach((section) => {
+       if (projectView.collapsedProjects.has(section.project.id)) return;
+       section.groups.forEach((group) => {
+-        if (!group.isArchivedBucket) addGroup(group);
++        if (!group.isArchivedBucket && !hiddenWorktreeGroupKeys.has(`${section.project.id}:${group.id}`)) addGroup(group);
        });
      });
      return { targets, repositoryRefs: [...repositoryRefs.values()], trackerItems: [...trackerItems.values()] };
@@ -192,111 +166,96 @@ index e5dd3b2e4..3ea17d3cf 100644
    const shownPrTargets = shownPrs.targets;
    const discoveryCandidatesRef = React.useRef<{ signature: string; candidates: Array<{ directory: string; branch: string }> } | null>(null);
    const discoveryCandidates = React.useMemo(() => {
-@@ -1216,6 +1244,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-     pinnedSessionIds: collection.pinnedSessionIds,
-     sessionOrderIndex,
-     worktreeArchiveAnchors: worktreeArchive.anchors,
-+    hiddenWorktreeGroupKeys,
-     liveSpaceIds,
-     groupStatusByKey,
-     folderAuthorityByOwner,
-@@ -1230,7 +1259,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+@@ -1028,12 +1034,6 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+   ], [branchPulls, shownPrs]);
+   useTrackedItems(shownTrackedItems);
+ 
+-  const { groupStatusByKey, bootstrapSnapshot } = useSidebarGroupStatus({
+-    childStores,
+-    sections: orderedSectionsForRender,
+-    chatGroup,
+-    canGrantAccess: canRequestNativeDirectoryAccess(),
+-  });
+   let selectedSingleProjectId: string | null = null;
+   if (singleProjectMode) {
+     if (projectSections.some((section) => section.project.id === singleProjectId)) {
+@@ -1146,8 +1146,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+     && (conversationSearch.contentStatus.indexing !== null || !conversationSearch.contentStatus.lifecycleComplete));
+   const sidebarRowModel = React.useMemo(() => buildSessionSidebarRowModel({
+     mode: view.hasSessionSearchQuery ? 'search' : 'normal',
+-    sections: orderedSectionsForRender,
+-    authoritativeSections: projectSections,
++    sections: listedSections.sections,
++    authoritativeSections: listedSections.authoritativeSections,
+     chatGroup: showChatsSection ? chatGroup : null,
+     archivedChatGroup: showChatsSection ? archivedChatGroup : null,
+     pinnedItems,
+@@ -1190,7 +1190,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
      sessionBatchSize,
      runIndex,
      blocks: sidebarBlocks,
 -  }), [blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
-+  }), [blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, hiddenWorktreeGroupKeys, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
++  }), [blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, listedSections, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, ownership.bySessionId, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
    React.useEffect(() => {
      onSearchMatchCountChange(searchTotalCount);
    }, [searchTotalCount, onSearchMatchCountChange]);
 diff --git a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
-index 2bd5eed1f..038abac13 100644
+index fa309570f..edc8ebef4 100644
 --- a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
 +++ b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts
-@@ -712,6 +712,20 @@ describe('buildSessionSidebarRowModel', () => {
+@@ -11,7 +11,7 @@ import { getPinnedSessionKey } from '@/lib/sessionPins';
+ import { getRuntimeKey } from '@/lib/runtime-switch';
+ import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
+ import { opencodeClient } from '@/lib/opencode/client';
+-import { buildSidebarWorkIndex, buildWorktreeArchiveAnchors } from './works/sidebarWorks';
++import { buildSidebarWorkIndex, buildWorktreeArchiveAnchors, withoutHiddenWorktrees } from './works/sidebarWorks';
+ import { buildTimelineEntries } from './list/timelineEntries';
+ import { getSessionLifecycleOrderValue, orderSessionsByLifecycleScopes, resetSessionOrdering } from '@/sync/session-ordering';
+ 
+@@ -718,6 +718,21 @@ describe('buildSessionSidebarRowModel', () => {
      expect(rows.at(-1)).toBe(header);
    });
  
-+  test('a hidden empty worktree leaves the project list, and a project of only hidden worktrees leaves too', () => {
++  test('a hidden empty worktree leaves the project list and the rest of the project stays', () => {
 +    const empty = group([], { id: 'worktree:/empty', label: 'empty', isMain: false, directory: '/empty', folderScopeKey: '/empty' });
-+    const input = args([project([group([node('root')]), empty])]);
-+    input.hiddenWorktreeGroupKeys = new Set(['project-a:worktree:/empty']);
-+    const rows = buildSessionSidebarRowModel(input).rows;
++    const shown = buildSessionSidebarRowModel(args([project([group([node('root')]), empty])])).rows;
++    expect(shown.some((row) => row.kind === 'group-header' && row.group.id === 'worktree:/empty')).toBe(true);
 +
++    const rows = buildSessionSidebarRowModel(args([...withoutHiddenWorktrees([project([group([node('root')]), empty])], new Set(['project-a:worktree:/empty']))])).rows;
 +    expect(rows.some((row) => row.kind === 'group-header' && row.group.id === 'worktree:/empty')).toBe(false);
 +    expect(rows.some((row) => row.kind === 'session' && row.node.session.id === 'root')).toBe(true);
++    expect(rows.some((row) => row.kind === 'project-header')).toBe(true);
 +
-+    const onlyEmpty = args([project([empty])]);
-+    onlyEmpty.hiddenWorktreeGroupKeys = new Set(['project-a:worktree:/empty']);
-+    expect(buildSessionSidebarRowModel(onlyEmpty).rows.some((row) => row.kind === 'project-header')).toBe(false);
++    const onlyEmpty = buildSessionSidebarRowModel(args([...withoutHiddenWorktrees([project([empty])], new Set(['project-a:worktree:/empty']))])).rows;
++    expect(onlyEmpty.some((row) => row.kind === 'project-header')).toBe(false);
++    expect(onlyEmpty.some((row) => row.kind === 'group-header')).toBe(false);
 +  });
 +
    test('a worktree group with sessions keeps its saved collapse', () => {
      const worktree = group([node('wt-session')], { id: 'worktree:/wt', label: 'feature', isMain: false, directory: '/wt', folderScopeKey: '/wt' });
      const input = args([project([group([]), worktree])]);
-@@ -975,6 +989,18 @@ describe('buildSessionSidebarRowModel', () => {
+@@ -981,6 +996,21 @@ describe('buildSessionSidebarRowModel', () => {
          'zone:work', 'work:worktree:/wt@0:mixed', 'project:a1@1', 'project:project-a', 'folder:Releases', 'project:root@0',
        ]);
      });
 +
 +    test('a hidden empty worktree leaves its folder in the list by time too', () => {
 +      const empty = worktree([], 'empty');
-+      const input = args([project([group([node('root')]), empty])]);
-+      input.foldersMap = { '/repo': [{ id: 'f', name: 'Releases', createdAt: 1, sessionIds: ['worktree:/empty'] }] };
-+      input.timeEntries = undatedTimeline(sessionWorks([timelineItem('root')]));
-+      input.hiddenWorktreeGroupKeys = new Set(['project-a:worktree:/empty']);
++      const listed = (hidden: ReadonlySet<string>) => {
++        const input = args([...withoutHiddenWorktrees([project([group([node('root')]), empty])], hidden)]);
++        input.foldersMap = { '/repo': [{ id: 'f', name: 'Releases', createdAt: 1, sessionIds: ['worktree:/empty'] }] };
++        input.timeEntries = undatedTimeline(sessionWorks([timelineItem('root')]));
++        return listedOf(buildSessionSidebarRowModel(input).rows);
++      };
++      expect(listed(new Set()).some((row) => row.startsWith('work:worktree:/empty'))).toBe(true);
 +
-+      const rows = listedOf(buildSessionSidebarRowModel(input).rows);
++      const rows = listed(new Set(['project-a:worktree:/empty']));
 +      expect(rows).toContain('folder:Releases');
 +      expect(rows.some((row) => row.startsWith('work:worktree:/empty'))).toBe(false);
 +    });
    });
  
    describe('multi-run rows', () => {
-diff --git a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
-index 757dbe8c8..3758faf06 100644
---- a/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
-+++ b/packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts
-@@ -150,6 +150,16 @@ export type SessionSidebarRowModelArgs = {
-   pinnedSessionIds: ReadonlySet<string>;
-   sessionOrderIndex: ReadonlyMap<string, number>;
-   worktreeArchiveAnchors?: ReadonlyMap<string, number>;
-+  /**
-+   * Worktree works with nothing in them, by group key: the display setting
-+   * leaves their rows out of project and timeline lists. A search still finds
-+   * them, and the worktree still exists for a new session.
-+   */
-+  hiddenWorktreeGroupKeys?: ReadonlySet<string>;
-+  /**
-+   * The spaces being made or running, by id: one of them that nobody has
-+   * chatted in yet leads its project's list (`mergeWorktreeEntries`).
-+   */
-   liveSpaceIds?: ReadonlySet<string>;
-   groupStatusByKey: ReadonlyMap<string, SessionSidebarGroupStatus>;
-   folderAuthorityByOwner: ReadonlyMap<string, SessionSidebarOwnerAuthority>;
-@@ -1045,7 +1055,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
-       if (captionCollapsed) return;
-     }
-     for (const section of projectSections) {
--      const descriptors = buildGroupRenderDescriptors(section, { mainWorkspaceOnly: args.showOnlyMainWorkspace });
-+      const sectionDescriptors = buildGroupRenderDescriptors(section, { mainWorkspaceOnly: args.showOnlyMainWorkspace });
-+      const descriptors = sectionDescriptors
-+        .filter((descriptor) => args.hiddenWorktreeGroupKeys?.has(descriptor.groupKey) !== true);
-+      // Every group hidden: the project has no row of its own to show.
-+      if (sectionDescriptors.length > 0 && descriptors.length === 0) continue;
-       const projectCollapsed = !args.singleProjectMode && !args.showOnlyMainWorkspace && args.collapsedProjects.has(section.project.id);
-       if (!args.showOnlyMainWorkspace) {
-         const rowIndex = rows.length;
-@@ -1092,7 +1106,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
-         const collapsed = appendActivityHeader('timeline');
-         if (!collapsed) {
-           for (const { section, rootGroup } of foldered) {
--            const filedWorktrees = collectFiledWorktrees(buildGroupRenderDescriptors(section, { mainWorkspaceOnly: false }));
-+            const filedWorktrees = collectFiledWorktrees(buildGroupRenderDescriptors(section, { mainWorkspaceOnly: false })
-+              .filter((descriptor) => args.hiddenWorktreeGroupKeys?.has(descriptor.groupKey) !== true));
-             appendGroup(rootGroup, `${section.project.id}:${rootGroup.id}`, section.project.id, true, undefined, {
-               keyPrefix: 'activity:timeline:', depth: 0, mixed: args.sections.length > 1, foldersOnly: true,
-             }, filedWorktrees);
 diff --git a/packages/ui/src/components/session/sidebar/shell/SidebarHeader.tsx b/packages/ui/src/components/session/sidebar/shell/SidebarHeader.tsx
 index e537b8e20..9a6b75a14 100644
 --- a/packages/ui/src/components/session/sidebar/shell/SidebarHeader.tsx
@@ -322,7 +281,7 @@ index e537b8e20..9a6b75a14 100644
    }
    if (!isSingleProjectMode) {
 diff --git a/packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts b/packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts
-index 93f918ee3..e8790b68f 100644
+index 93f918ee3..f4da46cb2 100644
 --- a/packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts
 +++ b/packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts
 @@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
@@ -334,24 +293,28 @@ index 93f918ee3..e8790b68f 100644
  import { pickWorkSessionToOpen } from './workActions';
  
  // SAFETY: works read only ids, forks and metadata.
-@@ -46,6 +46,31 @@ describe('sidebar works', () => {
+@@ -46,6 +46,35 @@ describe('sidebar works', () => {
      expect(index.groupWorks.map((ref) => ref.key)).toEqual(['p:wt', 'p:empty-wt', 'p:space:abc']);
    });
  
-+  test('a worktree is empty only while nothing holds it: a session, a pin, a draft, an archived session or a removal', () => {
++  test('a worktree is empty only while nothing holds it: a session, a pin, a draft, a session it owns outside its row (archived, a run lane, a subfolder), a removal, a folder or an unfinished load', () => {
 +    const index = buildSidebarWorkIndex([section]);
 +    const empty = index.groupWorks.find((ref) => ref.key === 'p:empty-wt')!;
 +    const used = index.groupWorks.find((ref) => ref.key === 'p:wt')!;
-+    const context = { draftGroupKeys: new Set<string>(), archiveAnchors: new Map<string, number>(), removingDirectories: new Set<string>(), hasOpenDraftIn: () => false };
++    const context = { draftGroupKeys: new Set<string>(), occupiedDirectories: new Set<string>(), removingDirectories: new Set<string>(), hasOpenDraftIn: () => false, groupStatusByKey: new Map([['p:empty-wt', { state: 'ready' as const }]]), foldersMap: {} };
 +
 +    expect(isEmptyWorktreeWork(empty, context)).toBe(true);
 +    expect(isEmptyWorktreeWork(used, context)).toBe(false);
 +    expect(isEmptyWorktreeWork(index.bySessionId.get('w1')!, context)).toBe(false);
 +    expect(isEmptyWorktreeWork(empty, { ...context, draftGroupKeys: new Set(['p:empty-wt']) })).toBe(false);
-+    expect(isEmptyWorktreeWork(empty, { ...context, archiveAnchors: new Map([['p:empty-wt', 3]]) })).toBe(false);
++    expect(isEmptyWorktreeWork(empty, { ...context, occupiedDirectories: new Set(['/empty-wt']) })).toBe(false);
 +    expect(isEmptyWorktreeWork(empty, { ...context, removingDirectories: new Set(['/empty-wt']) })).toBe(false);
-+    // The app opens a composer in a new worktree before anything is typed.
 +    expect(isEmptyWorktreeWork(empty, { ...context, hasOpenDraftIn: (directory) => directory === '/empty-wt' })).toBe(false);
++    expect(isEmptyWorktreeWork(empty, { ...context, groupStatusByKey: new Map() })).toBe(true);
++    expect(isEmptyWorktreeWork(empty, { ...context, groupStatusByKey: new Map([['p:empty-wt', { state: 'loading' as const }]]) })).toBe(false);
++    expect(isEmptyWorktreeWork(empty, { ...context, groupStatusByKey: new Map([['p:empty-wt', { state: 'permission-denied' as const }]]) })).toBe(false);
++    expect(isEmptyWorktreeWork(empty, { ...context, foldersMap: { '/empty-wt': [{ id: 'f', name: 'Ideas', createdAt: 1, sessionIds: [] }] } })).toBe(false);
++    expect(isEmptyWorktreeWork(empty, { ...context, foldersMap: { '/empty-wt': [] } })).toBe(true);
 +
 +    const pinned: ProjectSection = {
 +      ...section,
@@ -367,49 +330,112 @@ index 93f918ee3..e8790b68f 100644
      const index = buildSidebarWorkIndex([section]);
      const order = ['w2', 'review', 'w1', 'lonely', 'root'].map((id) => session(id));
 diff --git a/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts b/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts
-index ee8071734..1ed8e46ab 100644
+index 828cc5f55..0d24a6958 100644
 --- a/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts
 +++ b/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts
-@@ -20,6 +20,37 @@ export const isGroupWork = (group: SessionGroup): boolean => (
+@@ -2,6 +2,9 @@ import type { Session } from '@/lib/opencode/model';
+ import { normalizePath } from '@/lib/pathNormalization';
+ import { isSessionInWork } from '@/lib/sessionWorkMetadata';
+ import type { SessionGroup, SessionNode } from '../types';
++import { getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
++import type { SessionSidebarGroupStatus } from '../sessionSidebarRowModel';
++import type { SessionFoldersMap } from '@/stores/useSessionFoldersStore';
+ import type { ProjectSection } from '../projects/sessionProjectRender';
+ import type { TimelineActivity } from '../timelineDates';
+ 
+@@ -20,6 +23,36 @@ export const isGroupWork = (group: SessionGroup): boolean => (
    !group.isMain && group.isArchivedBucket !== true && (Boolean(group.space) || group.worktree !== null)
  );
  
-+/**
-+ * A worktree work with nothing to show: no session in it, none archived
-+ * (no archive anchor), no draft waiting there, no pin, and no removal running.
-+ * The display setting leaves these rows out of every list; a search for the
-+ * worktree's name still finds it, because the worktree still exists.
-+ */
 +export const isEmptyWorktreeWork = (
 +  ref: SidebarWorkRef,
 +  context: {
-+    /** Work keys a draft waits in (`draftPlacement.byGroupKey`). */
-+    draftGroupKeys: ReadonlySet<string>;
-+    /** Work keys archived sessions hold a place at (`buildWorktreeArchiveAnchors`). */
-+    archiveAnchors: ReadonlyMap<string, number>;
-+    /** Normalized paths of the worktrees this client is removing now. */
++    draftGroupKeys: Pick<ReadonlySet<string>, 'has'>;
++    occupiedDirectories: ReadonlySet<string>;
 +    removingDirectories: ReadonlySet<string>;
-+    /**
-+     * Whether the open, not yet stored new-session draft waits in this
-+     * directory: a worktree the app just made for a task is in use.
-+     */
 +    hasOpenDraftIn: (directory: string | null) => boolean;
++    groupStatusByKey: ReadonlyMap<string, Pick<SessionSidebarGroupStatus, 'state'>>;
++    foldersMap: SessionFoldersMap;
 +  },
 +): boolean => {
 +  if (ref.kind !== 'group' || ref.group.worktree === null || ref.group.sessions.length > 0) return false;
 +  if (ref.group.worktree.pinnedAt !== undefined) return false;
-+  if (context.draftGroupKeys.has(ref.key) || context.archiveAnchors.has(ref.key)) return false;
++  if (context.draftGroupKeys.has(ref.key)) return false;
 +  if (context.hasOpenDraftIn(ref.group.directory ?? null)) return false;
++  const status = context.groupStatusByKey.get(ref.key);
++  if (status && status.state !== 'ready') return false;
++  if (getSessionFolderScopes(ref.group).some(({ scopeKey }) => (context.foldersMap[scopeKey]?.length ?? 0) > 0)) return false;
 +  const directory = normalizePath(ref.group.directory ?? null);
-+  return !directory || !context.removingDirectories.has(directory);
++  return !directory || (!context.occupiedDirectories.has(directory) && !context.removingDirectories.has(directory));
 +};
 +
-+/** The root folder holding a session or a worktree, and the project of that folder. */
++export const withoutHiddenWorktrees = (sections: readonly ProjectSection[], hiddenGroupKeys: ReadonlySet<string>): readonly ProjectSection[] => (
++  hiddenGroupKeys.size === 0 ? sections : sections.flatMap((section) => {
++    const groups = section.groups.filter((group) => !hiddenGroupKeys.has(`${section.project.id}:${group.id}`));
++    if (groups.length === section.groups.length) return [section];
++    return groups.length === 0 ? [] : [{ ...section, groups }];
++  })
++);
++
  export type SidebarFolderMembership = { folderId: string; projectId: string };
  
  export const findWorkFolderId = (ref: SidebarWorkRef, folderByMember: ReadonlyMap<string, SidebarFolderMembership>): string | null => {
+diff --git a/packages/ui/src/components/session/sidebar/works/useWorktreeVisibility.ts b/packages/ui/src/components/session/sidebar/works/useWorktreeVisibility.ts
+new file mode 100644
+index 000000000..d2972effa
+--- /dev/null
++++ b/packages/ui/src/components/session/sidebar/works/useWorktreeVisibility.ts
+@@ -0,0 +1,48 @@
++import React from 'react';
++import { useRemovingWorktreePaths } from '@/lib/worktrees/worktreeRemovalState';
++import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
++import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
++import type { ProjectSection } from '../projects/sessionProjectRender';
++import type { SessionSidebarGroupStatus } from '../sessionSidebarRowModel';
++import type { DirectoryOwner } from '../sessions/sessionOwnership';
++import type { SessionFoldersMap } from '@/stores/useSessionFoldersStore';
++import { isPathWithinProject, normalizePath } from '../utils';
++import { isEmptyWorktreeWork, withoutHiddenWorktrees, type buildSidebarWorkIndex } from './sidebarWorks';
++
++const EMPTY_GROUP_KEYS: ReadonlySet<string> = new Set();
++
++type ListedSections = { sections: readonly ProjectSection[]; authoritativeSections: readonly ProjectSection[] };
++
++export function useWorktreeVisibility({ workIndex, sessionOwners, draftGroupKeys, openDraftDirectory, groupStatusByKey, foldersMap, searching, sections, authoritativeSections }: {
++  workIndex: ReturnType<typeof buildSidebarWorkIndex>;
++  sessionOwners: ReadonlyMap<string, DirectoryOwner>;
++  draftGroupKeys: Pick<ReadonlySet<string>, 'has'>;
++  openDraftDirectory: string | null;
++  groupStatusByKey: ReadonlyMap<string, Pick<SessionSidebarGroupStatus, 'state'>>;
++  foldersMap: SessionFoldersMap;
++  searching: boolean;
++  sections: readonly ProjectSection[];
++  authoritativeSections: readonly ProjectSection[];
++}) {
++  const removingWorktreePaths = useRemovingWorktreePaths();
++  const hideEmptyWorktrees = useSessionDisplayStore((state) => state.hideEmptyWorktrees);
++  const hasLoadedAllSessions = useGlobalSessionsStore((state) => state.hasLoaded);
++  const hiddenWorktreeGroupKeys = React.useMemo((): ReadonlySet<string> => {
++    if (!hideEmptyWorktrees || searching || !hasLoadedAllSessions) return EMPTY_GROUP_KEYS;
++    const occupiedDirectories = new Set<string>();
++    for (const owner of sessionOwners.values()) if (owner.kind === 'worktree') occupiedDirectories.add(owner.scopeDirectory);
++    const hasOpenDraftIn = (directory: string | null): boolean => (
++      Boolean(openDraftDirectory) && isPathWithinProject(openDraftDirectory, normalizePath(directory))
++    );
++    const keys = new Set<string>();
++    for (const ref of workIndex.groupWorks) {
++      if (isEmptyWorktreeWork(ref, { draftGroupKeys, occupiedDirectories, removingDirectories: removingWorktreePaths, hasOpenDraftIn, groupStatusByKey, foldersMap })) keys.add(ref.key);
++    }
++    return keys.size > 0 ? keys : EMPTY_GROUP_KEYS;
++  }, [draftGroupKeys, foldersMap, groupStatusByKey, hasLoadedAllSessions, hideEmptyWorktrees, openDraftDirectory, removingWorktreePaths, searching, sessionOwners, workIndex]);
++  const listedSections = React.useMemo((): ListedSections => ({
++    sections: withoutHiddenWorktrees(sections, hiddenWorktreeGroupKeys),
++    authoritativeSections: withoutHiddenWorktrees(authoritativeSections, hiddenWorktreeGroupKeys),
++  }), [authoritativeSections, hiddenWorktreeGroupKeys, sections]);
++  return { removingWorktreePaths, hiddenWorktreeGroupKeys, listedSections };
++}
 diff --git a/packages/ui/src/lib/i18n/messages/ar.ts b/packages/ui/src/lib/i18n/messages/ar.ts
-index 5f1344eb8..c0e20d508 100644
+index 8856d3901..7235c82c8 100644
 --- a/packages/ui/src/lib/i18n/messages/ar.ts
 +++ b/packages/ui/src/lib/i18n/messages/ar.ts
 @@ -626,6 +626,7 @@ export const dict: Record<I18nKey, string> = {
@@ -421,7 +447,7 @@ index 5f1344eb8..c0e20d508 100644
    'sessions.sidebar.header.displayMode.showArchived': 'إظهار الجلسات المؤرشفة',
    'sessions.sidebar.header.displayMode.collapseAll': 'طي الكل',
 diff --git a/packages/ui/src/lib/i18n/messages/de.ts b/packages/ui/src/lib/i18n/messages/de.ts
-index 61ff1b3e1..c7a7bf4e2 100644
+index 0668a3da2..e89dbc8d5 100644
 --- a/packages/ui/src/lib/i18n/messages/de.ts
 +++ b/packages/ui/src/lib/i18n/messages/de.ts
 @@ -662,6 +662,7 @@ export const dict = {
@@ -433,7 +459,7 @@ index 61ff1b3e1..c7a7bf4e2 100644
    'sessions.sidebar.header.displayMode.showArchived': 'Archivierte Sitzungen anzeigen',
    'sessions.sidebar.header.displayMode.collapseAll': 'Alle einklappen',
 diff --git a/packages/ui/src/lib/i18n/messages/en.ts b/packages/ui/src/lib/i18n/messages/en.ts
-index 565cc5bc5..ccac52511 100644
+index 00f06ceb0..5230ccda6 100644
 --- a/packages/ui/src/lib/i18n/messages/en.ts
 +++ b/packages/ui/src/lib/i18n/messages/en.ts
 @@ -713,6 +713,7 @@ export const dict = {
@@ -445,7 +471,7 @@ index 565cc5bc5..ccac52511 100644
    'sessions.sidebar.header.displayMode.showArchived': 'Show archived sessions',
    'sessions.sidebar.header.displayMode.collapseAll': 'Collapse all',
 diff --git a/packages/ui/src/lib/i18n/messages/es.ts b/packages/ui/src/lib/i18n/messages/es.ts
-index c030d9b85..013fa23de 100644
+index 36f730f44..eac8f290c 100644
 --- a/packages/ui/src/lib/i18n/messages/es.ts
 +++ b/packages/ui/src/lib/i18n/messages/es.ts
 @@ -723,6 +723,7 @@ export const dict: Record<I18nKey, string> = {
@@ -457,7 +483,7 @@ index c030d9b85..013fa23de 100644
    "sessions.sidebar.header.displayMode.showArchived": "Mostrar sesiones archivadas",
    "sessions.sidebar.header.displayMode.collapseAll": "Colapsar todo",
 diff --git a/packages/ui/src/lib/i18n/messages/fr.ts b/packages/ui/src/lib/i18n/messages/fr.ts
-index 99192e06e..e0547f00a 100644
+index f555692c1..794967f8f 100644
 --- a/packages/ui/src/lib/i18n/messages/fr.ts
 +++ b/packages/ui/src/lib/i18n/messages/fr.ts
 @@ -550,6 +550,7 @@ export const dict = {
@@ -469,7 +495,7 @@ index 99192e06e..e0547f00a 100644
    'sessions.sidebar.header.displayMode.collapseAll': 'Tout réduire',
    'sessions.sidebar.header.displayMode.expandAll': 'Tout développer',
 diff --git a/packages/ui/src/lib/i18n/messages/he.ts b/packages/ui/src/lib/i18n/messages/he.ts
-index 15346fb0a..1c44b5d1d 100644
+index e36dc182b..1f2bc4385 100644
 --- a/packages/ui/src/lib/i18n/messages/he.ts
 +++ b/packages/ui/src/lib/i18n/messages/he.ts
 @@ -625,6 +625,7 @@ export const dict = {
@@ -481,7 +507,7 @@ index 15346fb0a..1c44b5d1d 100644
    'sessions.sidebar.header.displayMode.showArchived': 'הצג הפעלות בארכיון',
    'sessions.sidebar.header.displayMode.collapseAll': 'כווץ הכול',
 diff --git a/packages/ui/src/lib/i18n/messages/ja.ts b/packages/ui/src/lib/i18n/messages/ja.ts
-index b71cebcdb..b79fa9b5b 100644
+index 912f402f3..2e3ddebd9 100644
 --- a/packages/ui/src/lib/i18n/messages/ja.ts
 +++ b/packages/ui/src/lib/i18n/messages/ja.ts
 @@ -714,6 +714,7 @@ export const dict: Record<I18nKey, string> = {
@@ -493,7 +519,7 @@ index b71cebcdb..b79fa9b5b 100644
    'sessions.sidebar.header.displayMode.showArchived': 'アーカイブ済みセッションを表示',
    'sessions.sidebar.header.displayMode.collapseAll': 'すべて折りたたむ',
 diff --git a/packages/ui/src/lib/i18n/messages/ko.ts b/packages/ui/src/lib/i18n/messages/ko.ts
-index 032a1b1f3..93332529d 100644
+index 411dee91d..2afc4fc4a 100644
 --- a/packages/ui/src/lib/i18n/messages/ko.ts
 +++ b/packages/ui/src/lib/i18n/messages/ko.ts
 @@ -714,6 +714,7 @@ export const dict: Record<I18nKey, string> = {
@@ -505,7 +531,7 @@ index 032a1b1f3..93332529d 100644
    'sessions.sidebar.header.displayMode.showArchived': '보관된 세션 표시',
    'sessions.sidebar.header.displayMode.collapseAll': '모두 접기',
 diff --git a/packages/ui/src/lib/i18n/messages/nl.ts b/packages/ui/src/lib/i18n/messages/nl.ts
-index 509db0a73..fcf602af9 100644
+index 2937bdfe2..e5af59929 100644
 --- a/packages/ui/src/lib/i18n/messages/nl.ts
 +++ b/packages/ui/src/lib/i18n/messages/nl.ts
 @@ -713,6 +713,7 @@ export const dict = {
@@ -517,7 +543,7 @@ index 509db0a73..fcf602af9 100644
    'sessions.sidebar.header.displayMode.showArchived': 'Gearchiveerde sessies tonen',
    'sessions.sidebar.header.displayMode.collapseAll': 'Alles inklappen',
 diff --git a/packages/ui/src/lib/i18n/messages/pl.ts b/packages/ui/src/lib/i18n/messages/pl.ts
-index 5f043361b..ed80d4c77 100644
+index b701dd9c5..e70a9477f 100644
 --- a/packages/ui/src/lib/i18n/messages/pl.ts
 +++ b/packages/ui/src/lib/i18n/messages/pl.ts
 @@ -546,6 +546,7 @@ export const dict: Record<I18nKey, string> = {
@@ -529,7 +555,7 @@ index 5f043361b..ed80d4c77 100644
    'sessions.sidebar.header.displayMode.showArchived': 'Pokaż zarchiwizowane sesje',
    'sessions.sidebar.header.displayMode.collapseAll': 'Zwiń wszystkie',
 diff --git a/packages/ui/src/lib/i18n/messages/pt-BR.ts b/packages/ui/src/lib/i18n/messages/pt-BR.ts
-index 558fa7a91..b04061b17 100644
+index 9134b3aac..aabbdeda0 100644
 --- a/packages/ui/src/lib/i18n/messages/pt-BR.ts
 +++ b/packages/ui/src/lib/i18n/messages/pt-BR.ts
 @@ -723,6 +723,7 @@ export const dict: Record<I18nKey, string> = {
@@ -541,7 +567,7 @@ index 558fa7a91..b04061b17 100644
    "sessions.sidebar.header.displayMode.showArchived": "Mostrar sessões arquivadas",
    "sessions.sidebar.header.displayMode.collapseAll": "Recolher tudo",
 diff --git a/packages/ui/src/lib/i18n/messages/tr.ts b/packages/ui/src/lib/i18n/messages/tr.ts
-index c64106fca..6ee73316d 100644
+index 579a99d20..a9beaacc1 100644
 --- a/packages/ui/src/lib/i18n/messages/tr.ts
 +++ b/packages/ui/src/lib/i18n/messages/tr.ts
 @@ -637,6 +637,7 @@ export const dict = {
@@ -553,7 +579,7 @@ index c64106fca..6ee73316d 100644
    'sessions.sidebar.header.displayMode.showArchived': 'Arşivlenmiş session\'ları göster',
    'sessions.sidebar.header.displayMode.collapseAll': 'Tümünü daralt',
 diff --git a/packages/ui/src/lib/i18n/messages/uk.ts b/packages/ui/src/lib/i18n/messages/uk.ts
-index a82148d4e..41d0cb14b 100644
+index 58926d2fe..810da132c 100644
 --- a/packages/ui/src/lib/i18n/messages/uk.ts
 +++ b/packages/ui/src/lib/i18n/messages/uk.ts
 @@ -723,6 +723,7 @@ export const dict: Record<I18nKey, string> = {
@@ -565,7 +591,7 @@ index a82148d4e..41d0cb14b 100644
    "sessions.sidebar.header.displayMode.showArchived": "Показувати архівовані сесії",
    "sessions.sidebar.header.displayMode.collapseAll": "Згорнути все",
 diff --git a/packages/ui/src/lib/i18n/messages/zh-CN.ts b/packages/ui/src/lib/i18n/messages/zh-CN.ts
-index 795ab2e76..a92219cc6 100644
+index 65214339f..e14068493 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-CN.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-CN.ts
 @@ -714,6 +714,7 @@ export const dict: Record<I18nKey, string> = {
@@ -577,7 +603,7 @@ index 795ab2e76..a92219cc6 100644
    'sessions.sidebar.header.displayMode.showArchived': '显示已归档会话',
    'sessions.sidebar.header.displayMode.collapseAll': '全部折叠',
 diff --git a/packages/ui/src/lib/i18n/messages/zh-TW.ts b/packages/ui/src/lib/i18n/messages/zh-TW.ts
-index 3f049da0d..847c3fe6b 100644
+index cdc89f592..4a96043b4 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-TW.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-TW.ts
 @@ -739,6 +739,7 @@ export const dict: Record<I18nKey, string> = {
@@ -601,23 +627,18 @@ index 121557da3..72b01a21b 100644
    sidebarPinLists: field({ scope: 'profile', parse: fromSchema(sidebarPinListsSchema), ui: { read: () => useSessionDisplayStore.getState().pinLists, write: (value) => useSessionDisplayStore.getState().setPinLists(value), autoSave: false } }),
    sidebarHiddenSections: field({ scope: 'profile', perSurface: true, parse: fromSchema(hiddenSidebarSectionsSchema), ui: { read: () => useSessionDisplayStore.getState().hiddenSections, write: (value) => useSessionDisplayStore.getState().setHiddenSections(value), autoSave: false } }),
 diff --git a/packages/ui/src/stores/useSessionDisplayStore.ts b/packages/ui/src/stores/useSessionDisplayStore.ts
-index 867001bec..53983883c 100644
+index 867001bec..34104cbd8 100644
 --- a/packages/ui/src/stores/useSessionDisplayStore.ts
 +++ b/packages/ui/src/stores/useSessionDisplayStore.ts
-@@ -46,6 +46,12 @@ type SessionDisplayStore = {
+@@ -46,6 +46,7 @@ type SessionDisplayStore = {
    detailedZoneRows: boolean;
    showSubagentSessions: boolean;
    worktreeNameByBranch: boolean;
-+  /**
-+   * Worktree works nobody has used yet are left out of the sidebar: no
-+   * session, no draft, no pin, no archived session. Off by default, so a
-+   * worktree created outside the app stays visible until asked away.
-+   */
 +  hideEmptyWorktrees: boolean;
    sections: SidebarSectionEntry[];
    pinLists: SidebarPinList[];
    hiddenSections: string[];
-@@ -65,6 +71,7 @@ type SessionDisplayStore = {
+@@ -65,6 +66,7 @@ type SessionDisplayStore = {
    setDetailedZoneRows: (detailed: boolean) => void;
    setShowSubagentSessions: (show: boolean) => void;
    setWorktreeNameByBranch: (byBranch: boolean) => void;
@@ -625,7 +646,7 @@ index 867001bec..53983883c 100644
    setShowArchivedSessions: (show: boolean) => void;
    toggleArchivedSessions: () => void;
    setProjectSortOrder: (order: ProjectSortOrder) => void;
-@@ -142,6 +149,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
+@@ -142,6 +144,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
        detailedZoneRows: getSettingsSurface() === 'mobile',
        showSubagentSessions: true,
        worktreeNameByBranch: false,
@@ -633,7 +654,7 @@ index 867001bec..53983883c 100644
        sections: [...DEFAULT_SIDEBAR_SECTIONS],
        pinLists: [],
        hiddenSections: [],
-@@ -161,6 +169,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
+@@ -161,6 +164,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
        setDetailedZoneRows: (detailed) => set({ detailedZoneRows: detailed }),
        setShowSubagentSessions: (show) => set({ showSubagentSessions: show }),
        setWorktreeNameByBranch: (byBranch) => set({ worktreeNameByBranch: byBranch }),
@@ -655,6 +676,19 @@ index e1f4f73ab..72ffafa2e 100644
      "sidebarSections": {
        "scope": "profile"
      },
+diff --git a/packages/web/server/lib/settings/DOCUMENTATION.md b/packages/web/server/lib/settings/DOCUMENTATION.md
+index 78d1c0b3c..501df0102 100644
+--- a/packages/web/server/lib/settings/DOCUMENTATION.md
++++ b/packages/web/server/lib/settings/DOCUMENTATION.md
+@@ -14,7 +14,7 @@ This module owns OpenChamber's settings persistence: the instance and profile fi
+ - Empty notification templates select language-aware defaults. Migration clears only the old seeded English set and preserves user-authored text. Splitting scheduled tasks from the control tool preserves an earlier choice to disable that tool.
+ - Settings logs contain changed field names only because values can include credentials. Device keys remain local to the client, and each failed queued save rejects only its own caller so later saves can still run.
+ - A missing model-variant entry means the client never sent a selection; explicit null means Default. A variant without its model is discarded, and an empty dreaming-model selection remains a choice of the default model. Model IDs can contain slashes after the provider separator.
+-- Sidebar-order saves from older clients preserve omitted built-in sections beside their stored neighbours (`settings-sidebar.ts`, which validates every sidebar section, pin list and Pages field). Page ids in `sidebarPageOrder` and `sidebarHiddenPages` run to 128 characters, since an extension page is `guest:` plus an extension id of up to 64. The generated settings registry remains authoritative for writable keys; its JSON snapshot is loaded with `createRequire` because the server runs plain ESM across Node versions with differing import-attribute support.
++- Sidebar-order saves from older clients preserve omitted built-in sections beside their stored neighbours (`settings-sidebar.ts`, which validates every sidebar section, pin list and Pages field, and `sidebarHideEmptyWorktrees`). Page ids in `sidebarPageOrder` and `sidebarHiddenPages` run to 128 characters, since an extension page is `guest:` plus an extension id of up to 64. The generated settings registry remains authoritative for writable keys; its JSON snapshot is loaded with `createRequire` because the server runs plain ESM across Node versions with differing import-attribute support.
+ - `settings-file-state.ts` keeps independent last-valid snapshots of `settings.json` and v1 `preferences.json`. Malformed documents and invalid recognized values retain their previous snapshot and pause writes to that source: a save that needs the file fails and names it, and nothing overwrites it. A file that went missing after a valid read retains its snapshot, and the next save restores it from there. Initial absence permits preference seeding, but not while `settings.json` is unreadable: a seed from its empty snapshot would own the profile and hide the values the file holds once it is repaired. Atomic app publications acknowledge their exact source document. While either file is unreadable, reading settings serves the last valid snapshot with migrations applied in memory and writes nothing; the migration is written on the first read after a valid replacement.
+ 
+ ## Decisions
 diff --git a/packages/web/server/lib/settings/settings-helpers.test.js b/packages/web/server/lib/settings/settings-helpers.test.js
 index 8150efa00..c77ed76f8 100644
 --- a/packages/web/server/lib/settings/settings-helpers.test.js
@@ -669,27 +703,18 @@ index 8150efa00..c77ed76f8 100644
      defaultGitIdentityId: 'global', permissionAutoAccept: { sessions: { s: true }, revision: 1 }, permissionDefaultMode: 'safety', messageSearchEnabled: true, messageSearchReasoningEnabled: true,
      agentControlToolEnabled: true, agentScheduleToolEnabled: true, agentWebToolEnabled: true, browserProvider: 'builtin', agentMemoryToolEnabled: true, agentMemoryDreamingEnabled: true, agentMemoryDreamingModel: 'openai/gpt-mini', agentMemoryDreamingVariant: 'low', agentKnowledgeToolEnabled: true, agentNotifyToolEnabled: true, agentRenderToolEnabled: true, agentImageToolEnabled: true, agentSecretToolEnabled: true, agentUsageToolEnabled: true, agentTerminalToolEnabled: true, agentActionsToolEnabled: true, agentImageModel: 'openrouter/openai/gpt-image-2', agentWorkflowToolEnabled: true, agentWorkflowAutoApprove: true, agentWorkflowAutoApproveLeads: true, isolatedSpacesEnabled: true, isolatedSpacesIdleStop: { enabled: true, hours: 4 }, isolatedSpacesSshHost: 'me@box.local:2222', openCodeUpdateToastDismissedVersion: '1.0.0',
 diff --git a/packages/web/server/lib/settings/settings-helpers.ts b/packages/web/server/lib/settings/settings-helpers.ts
-index aed97f03a..2cf9be519 100644
+index aed97f03a..d088bdd0d 100644
 --- a/packages/web/server/lib/settings/settings-helpers.ts
 +++ b/packages/web/server/lib/settings/settings-helpers.ts
-@@ -160,6 +160,7 @@ type BooleanSettingsKey =
-   | 'showToolFileIcons' | 'showTurnChangedFiles' | 'keepEarlierReplies' | 'collapsibleUserMessages' | 'stickyUserHeader'
-   | 'promptNavigatorEnabled' | 'wideChatLayoutEnabled' | 'showSplitAssistantMessageActions' | 'directoryShowHidden'
-   | 'filesViewShowGitignored' | 'reportUsage' | 'responseStyleEnabled' | 'dictationEnabled' | 'dictationAutoSend'
-+  | 'sidebarHideEmptyWorktrees'
-   | 'sttCorrectTranscript' | (typeof AGENT_TOOL_BOOLEAN_KEYS)[number];
- 
- type StringSettingsKey =
-@@ -599,6 +600,9 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
-     if (candidate.sidebarWorktreeNameByBranch === true || candidate.sidebarWorktreeNameByBranch === false) {
-       result.sidebarWorktreeNameByBranch = candidate.sidebarWorktreeNameByBranch;
-     }
-+    if (candidate.sidebarHideEmptyWorktrees === true || candidate.sidebarHideEmptyWorktrees === false) {
-+      result.sidebarHideEmptyWorktrees = candidate.sidebarHideEmptyWorktrees;
-+    }
-     sanitizeSidebarSettings(candidate, result);
- 
-     if (Array.isArray(candidate.securityScopedBookmarks)) {
+@@ -141,7 +141,7 @@ type BooleanSettingsKey =
+   | 'desktopLanAccessEnabled' | 'desktopKeepAwakeEnabled' | 'desktopMinimizeToTrayEnabled' | 'desktopMacMenuBarEnabled'
+   | 'desktopLinuxNativeFrame' | 'messageSearchEnabled' | 'messageSearchReasoningEnabled'
+   | 'sidebarKeepWorkInPlace' | 'sidebarKeepPinnedInPlace' | 'sidebarShowChatsSection' | 'sidebarShowWorkSection'
+-  | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarWorktreeNameByBranch'
++  | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarWorktreeNameByBranch' | 'sidebarHideEmptyWorktrees'
+   | 'draftStartersVisible' | 'draftStartersCraftGoalAdded' | 'draftStartersScheduleTaskAdded'
+   | 'showReasoningTraces' | 'streamingAutoFollowEnabled' | 'expandReasoningWhileStreaming'
+   | 'codeBlockLineWrap' | 'tableCellWrap' | 'copyMessagesAsPlainText' | 'autoSaveEnabled' | 'fileEditorWrapLines'
 diff --git a/packages/web/server/lib/settings/settings-registry.json b/packages/web/server/lib/settings/settings-registry.json
 index e1f4f73ab..72ffafa2e 100644
 --- a/packages/web/server/lib/settings/settings-registry.json
@@ -704,3 +729,22 @@ index e1f4f73ab..72ffafa2e 100644
      "sidebarSections": {
        "scope": "profile"
      },
+diff --git a/packages/web/server/lib/settings/settings-sidebar.ts b/packages/web/server/lib/settings/settings-sidebar.ts
+index 9eff776e1..b1f37fb54 100644
+--- a/packages/web/server/lib/settings/settings-sidebar.ts
++++ b/packages/web/server/lib/settings/settings-sidebar.ts
+@@ -1,5 +1,6 @@
+ import { z } from 'zod';
+ import type { JsonValue } from '../shared/json-values.js';
++import { isBoolean } from '../shared/object-guards.js';
+ import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
+ 
+ const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'projects'];
+@@ -89,6 +90,7 @@ const sanitizeSidebarPinLists = (entries: readonly unknown[]) => {
+ };
+ 
+ export const sanitizeSidebarSettings = (candidate: SettingsDocument, result: SanitizedSettings) => {
++  if (isBoolean(candidate.sidebarHideEmptyWorktrees)) result.sidebarHideEmptyWorktrees = candidate.sidebarHideEmptyWorktrees;
+   if (Array.isArray(candidate.sidebarSections)) {
+     result.sidebarSections = sanitizeSidebarSections(candidate.sidebarSections);
+   }

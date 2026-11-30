@@ -1,8 +1,8 @@
 diff --git a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-index 1ab5b981f..c21d9cf38 100644
+index 46ee46a55..acceb85eb 100644
 --- a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-@@ -919,7 +919,17 @@ Pinned, In work, custom sections, the projects and search get no headings.
+@@ -919,7 +919,32 @@ Pinned, In work, custom sections, the projects and search get no headings.
  Works in work render in their own `work` activity zone under Chats (and
  Pinned) and above the projects while `sessionWorkEnabled` is on and the
  display menu's In work toggle (`showWorkSection`, `sidebarShowWorkSection`,
@@ -11,17 +11,32 @@ index 1ab5b981f..c21d9cf38 100644
 +first: a work waiting on a permission, a question or a page
 +(`orderInWorkWorksByAttention` in `works/sidebarWorks.ts`), then one whose
 +turn runs, then one whose finished turn is unread or that Jev says looks done,
-+then the rest; each tier keeps the lifecycle order. While the pointer or focus
-+is inside the list, the block keeps the order it was showing (`heldWorkOrder`,
-+the same hold the project list uses for Recent: `holdOrder` in
-+`list/projectSort.ts`), because opening a work marks it read and drops it a
-+rank — otherwise the row the user just clicked would move and another work
-+would take its place. Leaving the list applies the live rank.
-+A session work is in work when its root
++then the rest; each tier keeps the lifecycle order, and a worktree begun with
++a draft still leads the block. `hooks/useInWorkOrder.ts` ranks the block and
++holds its order: while a mouse pointer is over the list or keyboard focus
++(`:focus-visible`) is inside it, the block keeps the order it was showing
++(`holdOrder` in `list/projectSort.ts`, the hold the project list uses for
++Recent, seeded from the keys the block last showed). Opening a work marks it
++read and drops it a rank, so without the hold the row the user just clicked
++would move and another work would take its place under the pointer. Works that
++appear meanwhile follow the held ones. Pointer and keyboard focus are separate
++reasons (`nextInWorkHold`): the live rank comes back only when neither holds,
++so the mouse crossing the list does not drop a keyboard user's hold and focus
++moving to the composer does not drop the hold under the pointer. A blur keeps
++the hold until the focus lands: focus handed to a popup the list opened, such
++as a row's menu in a portal (a React descendant, so the list's `onFocus` sees
++it), keeps the order the list showed, with no commit in the live order in
++between; focus landing anywhere else releases it (a one-time document
++`focusin` listener). A focused row that unmounts fires no blur, so after each
++change to the live facts or the session records the hook checks that the
++focus it holds for is still there; a pending handoff is left to the `focusin`
++listener, since `document.activeElement` is the body until the focus lands. A tap holds nothing: touch focus is not
++`:focus-visible`, and a touch pointer does not count, so the phone's list
++keeps re-ranking. A session work is in work when its root
  or a nested non-subagent session is (`metadata.openchamber.work.state ===
  'open'`, see `packages/web/server/lib/session-work/DOCUMENTATION.md`); a
  worktree work when any root session in it is, or, while it has no session
-@@ -927,9 +937,10 @@ yet, when a draft is begun in it (open in the composer or kept as a row): the
+@@ -927,9 +952,10 @@ yet, when a draft is begun in it (open in the composer or kept as a row): the
  user just made it for a task, so it opens the block. A worktree this client
  is removing keeps its place in the block until git is done
  (`useRemovingWorktreePaths`), though its sessions are archived first. A subagent's own state
@@ -36,199 +51,90 @@ index 1ab5b981f..c21d9cf38 100644
  stays out of In work, Pinned and search until its folder is registered: by the
  user opening the session, or by `sync/session-admission.ts` after a move out of
 diff --git a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-index eda67a2b6..e5dd3b2e4 100644
+index bd247c58f..e09c2e76a 100644
 --- a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 +++ b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-@@ -60,12 +60,12 @@ import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSect
- import { useSidebarBlockDragStore } from './blockDrag';
- import { resolveSidebarSectionMembership, resolveVisibleSidebarSections } from '../sections/sectionMembership';
- import { useSidebarPages } from '../pages/useSidebarPages';
--import { buildSidebarWorkFacts } from '../sections/workFacts';
--import { useSidebarClocks, useSidebarLiveFacts, useSidebarPlanSessions } from '../sections/useSidebarLiveFacts';
-+import { buildInWorkAttention, buildSidebarWorkFacts } from '../sections/workFacts';
-+import { useSidebarAttentionFacts, useSidebarClocks, useSidebarLiveFacts, useSidebarPlanSessions } from '../sections/useSidebarLiveFacts';
- import { useSidebarSectionsUiStore, useSidebarSectionsView } from '../sections/sectionActions';
- import { DEFAULT_PIN_LIST, sidebarSectionReadsLiveState, sidebarSectionReadsPlans, type SidebarWorkFacts } from '@/lib/sidebarSections';
+@@ -67,6 +67,7 @@ import { DEFAULT_PIN_LIST, sidebarSectionReadsLiveState, sidebarSectionReadsPlan
  import { useRemovingWorktreePaths } from '@/lib/worktrees/worktreeRemovalState';
--import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
-+import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, orderInWorkWorksByAttention, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
+ import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
  import { buildTimelineEntries } from './timelineEntries';
++import { useInWorkOrder } from '@/hooks/useInWorkOrder';
  import { getSessionLifecycleOrderValue } from '@/sync/session-ordering';
  import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
-@@ -448,6 +448,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-   const [heldProjectOrder, setHeldProjectOrder] = React.useState<readonly string[] | null>(null);
-   const shownProjectOrderRef = React.useRef<readonly string[]>([]);
-   const holdsProjectOrder = view.projectSortOrder === 'recent';
-+  // In work holds its order the same way, and for a sharper reason: opening a
-+  // work marks it read, which drops it a rank, so the row the user just
-+  // clicked would leave the page and take another work's slot. The held order
-+  // keeps the page as it was under the pointer or focus; leaving applies the
-+  // live rank.
-+  const [heldWorkOrder, setHeldWorkOrder] = React.useState<readonly string[] | null>(null);
-+  const shownWorkOrderRef = React.useRef<readonly string[]>([]);
-   React.useEffect(() => {
-     if (!holdsProjectOrder) setHeldProjectOrder(null);
-   }, [holdsProjectOrder]);
-@@ -488,6 +495,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-   const liveFacts = useSidebarLiveFacts(view.isVisible && visibleSections.some((section) => (
-     section.kind === 'custom' && section.section.grouping === 'time' && sidebarSectionReadsLiveState(section.section.filter)
-   )));
-+  // In work ranks its rows by what needs the user, from the live turn and
-+  // request indexes only: it reads no session library.
-+  const attentionFacts = useSidebarAttentionFacts(view.isVisible && showWork);
-+  // Plans are read from each project's knowledge only while a shown section
-+  // asks for them, and only for the projects it names (every project when it names none).
-   const planProjectIds = React.useMemo(() => {
-     if (!view.isVisible) return null;
-     const ids = new Set<string>();
-@@ -559,6 +571,35 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-     return Boolean(root && isSessionPinned(collection.pinnedSessionIds, root.directory, root.id));
-   }, [collection.pinnedSessionIds, collection.sessionById]);
-   useClosePinnedWork({ orderedSessions: collection.orderedSessions, pinnedSessionIds: collection.pinnedSessionIds, sessionRootIndex, workIndex, isPinnedWork });
-+  // Which root folder holds each session and worktree: the Folder condition,
-+  // the list by time and the work facts read it.
-+  const folderByMember = React.useMemo(() => {
-+    const byMember = new Map<string, SidebarFolderMembership>();
-+    for (const project of topology.projects) {
-+      for (const folder of foldersMap[project.normalizedPath] ?? []) {
-+        for (const memberId of folder.sessionIds) byMember.set(memberId, { folderId: folder.id, projectId: project.id });
-+      }
-+    }
-+    return byMember;
-+  }, [foldersMap, topology.projects]);
-+  // What each work's live state is, for the user's sections' filters.
-+  const workFactsContext = React.useMemo(() => ({
-+    sessionById: collection.sessionById,
-+    childrenMap: collection.childrenMap,
-+    runKeyBySessionId,
-+    live: liveFacts,
-+    planSessionIds,
-+    folderByMember,
-+  }), [collection.childrenMap, collection.sessionById, folderByMember, liveFacts, planSessionIds, runKeyBySessionId]);
-+  // What In work ranks a work by, from the turn and request indexes and the
-+  // work's own records.
-+  const inWorkAttentionContext = React.useMemo(() => ({
-+    sessionById: collection.sessionById,
-+    childrenMap: collection.childrenMap,
-+    activeIds: attentionFacts.activeIds,
-+    blockingIds: attentionFacts.blockingIds,
-+  }), [attentionFacts.activeIds, attentionFacts.blockingIds, collection.childrenMap, collection.sessionById]);
-+  // What each section could list, before the sections above it take theirs.
-   const { getTimeOrderedSessions } = collection;
-   const sectionCandidates = React.useMemo(() => {
-     const sessionRef = (session: Session): SidebarWorkRef => {
-@@ -583,8 +624,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-         .filter((ref) => ref.group.worktree?.pinnedAt !== undefined && (ref.group.worktree.pinList ?? DEFAULT_PIN_LIST) === DEFAULT_PIN_LIST)
+ import { useSidebarGroupStatus } from './useSidebarGroupStatus';
+@@ -553,6 +554,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+   }, [projectSections, storedDrafts, topology.isVSCode]);
+   const removingWorktreePaths = useRemovingWorktreePaths();
+   const lastWorkKeysRef = React.useRef<readonly string[]>([]);
++  const holdProjects = React.useCallback((hold: boolean) => setHeldProjectOrder(hold && holdsProjectOrder ? shownProjectOrderRef.current : null), [holdsProjectOrder]);
++  const inWorkOrder = useInWorkOrder({ enabled: view.isVisible && showWork, sessionById: collection.sessionById, childrenMap: collection.childrenMap, shownKeysRef: lastWorkKeysRef, holdProjects });
+   const isPinnedWork = React.useCallback((ref: SidebarWorkRef): boolean => {
+     if (ref.kind === 'group') return ref.group.worktree?.pinnedAt !== undefined;
+     const root = collection.sessionById.get(ref.rootSessionId);
+@@ -584,7 +587,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
          .sort((left, right) => (right.group.worktree?.pinnedAt ?? 0) - (left.group.worktree?.pinnedAt ?? 0))
        : [];
-+    // In work ranks what needs the user first: an answer waiting, then a turn
-+    // that runs, then a finished turn nobody has read or that looks done.
      const work = showWork
 -      ? orderInWorkWorks(getTimeOrderedSessions(), workIndex, sessionRootIndex, isChatDirectoryPath).filter((ref) => pinnedInWork || !isPinnedWork(ref))
-+      ? orderInWorkWorksByAttention(
-+        orderInWorkWorks(getTimeOrderedSessions(), workIndex, sessionRootIndex, isChatDirectoryPath),
-+        (ref) => buildInWorkAttention(ref, inWorkAttentionContext),
-+      ).filter((ref) => pinnedInWork || !isPinnedWork(ref))
++      ? inWorkOrder.rank(orderInWorkWorks(getTimeOrderedSessions(), workIndex, sessionRootIndex, isChatDirectoryPath)).filter((ref) => pinnedInWork || !isPinnedWork(ref))
        : [];
      const begun = showWork
        ? workIndex.groupWorks.filter((ref) => ref.group.sessions.length === 0 && (pinnedInWork || !isPinnedWork(ref)) && !work.some((entry) => entry.key === ref.key) && (
-@@ -604,27 +650,24 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+@@ -604,15 +607,16 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
        });
      }
      const pinned = [...pinnedSessions.map(sessionRef), ...pinnedWorktrees];
 -    if (!customTimeSections) return { pinned, work: listed, all: [] };
-+    // Under the pointer or focus the block keeps the order it showed, so the
-+    // page the user is aiming at does not rearrange itself; works that
-+    // appeared meanwhile follow. Leaving the block applies the live rank.
-+    const shownWork = heldWorkOrder ? holdOrder(listed, heldWorkOrder, (ref) => ref.key) : listed;
++    const shownWork = inWorkOrder.hold(listed);
 +    if (!customTimeSections) return { pinned, work: shownWork, all: [] };
      const all = orderSidebarWorks(getTimeOrderedSessions(), workIndex, (session) => (
-       !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)))
+       !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)) || (focusSection !== null && listedAsRoot(session, collection.nestedSessionIds, showSubagentSessions)))
      ), worktreeArchive.anchors, (session) => isChatDirectoryPath(session.directory) ? sessionRef(session) : undefined);
      const seen = new Set(all.map((ref) => ref.key));
      const unstarted = workIndex.groupWorks.filter((ref) => !seen.has(ref.key));
      const leads = (ref: SidebarWorkRef): boolean => ref.kind === 'group' && Boolean(ref.group.space && liveSpaceIds.has(ref.group.space.id));
 -    return { pinned, work: listed, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
--  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
+-  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, focusSection, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
 +    return { pinned, work: shownWork, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
-+  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, heldWorkOrder, inWorkAttentionContext, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
-+  React.useEffect(() => {
-+    shownWorkOrderRef.current = sectionCandidates.work.map((ref) => ref.key);
-+  }, [sectionCandidates]);
++  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, focusSection, inWorkOrder, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
    const projectIds = React.useMemo(() => new Set(projectSections.map((section) => section.project.id)), [projectSections]);
--  const folderByMember = React.useMemo(() => {
--    const byMember = new Map<string, SidebarFolderMembership>();
--    for (const project of topology.projects) {
--      for (const folder of foldersMap[project.normalizedPath] ?? []) {
--        for (const memberId of folder.sessionIds) byMember.set(memberId, { folderId: folder.id, projectId: project.id });
--      }
--    }
--    return byMember;
--  }, [foldersMap, topology.projects]);
-   const membership = React.useMemo(() => {
--    const context = { sessionById: collection.sessionById, childrenMap: collection.childrenMap, runKeyBySessionId, live: liveFacts, planSessionIds, folderByMember };
-     const factsByKey = new Map<string, SidebarWorkFacts>();
-     return resolveSidebarSectionMembership({
-       sections: visibleSections,
-@@ -636,13 +679,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-       factsOf: (ref) => {
-         const cached = factsByKey.get(ref.key);
-         if (cached) return cached;
--        const facts = buildSidebarWorkFacts(ref, context);
-+        const facts = buildSidebarWorkFacts(ref, workFactsContext);
-         factsByKey.set(ref.key, facts);
-         return facts;
-       },
-       now: Math.max(activityFilterNow, Date.now()),
-     });
--  }, [activityFilterNow, collection.childrenMap, collection.sessionById, folderByMember, isPinnedWork, liveFacts, planSessionIds, projectIds, runKeyBySessionId, sectionCandidates, visibleSections]);
-+  }, [activityFilterNow, isPinnedWork, projectIds, sectionCandidates, visibleSections, workFactsContext]);
-+  // The section being edited says how much it lists as it stands.
-   React.useEffect(() => {
-     if (!sectionDraft) return;
-     const count = sectionDraft.grouping === 'project'
-@@ -1314,9 +1358,22 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
-       <div
-         className="contents"
-         onPointerEnter={(event) => {
+   const folderByMember = React.useMemo(() => {
+     const byMember = new Map<string, SidebarFolderMembership>();
+@@ -1311,13 +1315,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+         isInlineEditing={editingId !== null}
+         startFolderRename={startFolderRename}
+       />
+-      <div
+-        className="contents"
+-        onPointerEnter={(event) => {
 -          if (holdsProjectOrder && event.pointerType === 'mouse') setHeldProjectOrder(shownProjectOrderRef.current);
-+          if (event.pointerType !== 'mouse') return;
-+          if (holdsProjectOrder) setHeldProjectOrder(shownProjectOrderRef.current);
-+          setHeldWorkOrder(shownWorkOrderRef.current);
-+        }}
-+        onPointerLeave={() => {
-+          setHeldProjectOrder(null);
-+          setHeldWorkOrder(null);
-+        }}
-+        onFocus={() => setHeldWorkOrder(shownWorkOrderRef.current)}
-+        onBlur={(event) => {
-+          // React's blur bubbles from every descendant; moving between rows
-+          // keeps the hold, leaving the list releases it.
-+          // SAFETY: a React focus event's relatedTarget is the node that took
-+          // or lost focus, or null when focus left the document.
-+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeldWorkOrder(null);
-         }}
+-        }}
 -        onPointerLeave={() => setHeldProjectOrder(null)}
-       >
+-      >
++      <div className="contents" {...inWorkOrder.holdProps}>
          {view.renderList
            ? view.renderList({ model: scrollerModel, view: scrollerView, actions: scrollerActionSet })
+           : <SessionProjectScroller model={scrollerModel} view={scrollerView} actions={scrollerActionSet} />}
 diff --git a/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md
-index 8df5803b2..7bf825440 100644
+index abe4beece..9e8670f54 100644
 --- a/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/sections/DOCUMENTATION.md
-@@ -135,7 +135,9 @@ with its named pin lists. How the rows are drawn stays with the row model
+@@ -135,7 +135,12 @@ with its named pin lists. How the rows are drawn stays with the row model
    while a shown section filters on it, and only while the sidebar is visible.
    Unread and failed come from the session record (`time.idle` / `time.viewed`,
    `outcome`), so they survive a restart; running and waiting requests from the
 -  live indexes.
-+  live indexes. In work uses `useSidebarAttentionFacts`, the running and
-+  waiting indexes without the unread scan, while its block is shown, and reads
-+  unread and looks-done from each work's own records.
++  live indexes. In work uses `useSidebarAttentionFacts`, the running, waiting
++  and unread sets, while its block is shown, and reads looks-done from each
++  work's own records. Unread comes from the live session store and not from the
++  sidebar's records: the sidebar keeps a record whose only change is
++  `time.idle` (`list/sidebarStructureKey.ts`), so a turn that just finished
++  would still rank idle there.
  - Running and unread follow the session's row (`useSessionTurnActivity`). A
    session idling on a subagent, a background command, a workflow run or its
    pull request is running, and turns unread only when that work ends, though
 diff --git a/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.test.tsx b/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.test.tsx
-index 1eb4ceb78..1c2906654 100644
+index 1eb4ceb78..be31f7eb3 100644
 --- a/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.test.tsx
 +++ b/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.test.tsx
 @@ -7,9 +7,10 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -239,35 +145,17 @@ index 1eb4ceb78..1c2906654 100644
  import { setWorkflowRunningSessions } from '@/sync/workflow-activity';
  import { installHookTestDom } from '../test-utils/testDom';
 -import { readSidebarClock, useSidebarLiveFacts } from './useSidebarLiveFacts';
-+import { readSidebarClock, useSidebarAttentionFacts, useSidebarLiveFacts, type SidebarTurnAndBlockingFacts } from './useSidebarLiveFacts';
++import { readSidebarClock, useSidebarAttentionFacts, useSidebarLiveFacts, type SidebarAttentionFacts } from './useSidebarLiveFacts';
  import type { SidebarLiveFacts } from './workFacts';
  
  // `time.idle` is stamped however much work the turn left running.
-@@ -38,8 +39,8 @@ let dom: ReturnType<typeof installHookTestDom>;
- let root: ReturnType<typeof createRoot>;
- let facts: SidebarLiveFacts;
- 
--const Harness = () => {
--  facts = useSidebarLiveFacts(true);
-+const Harness = ({ enabled = true }: { enabled?: boolean } = {}) => {
-+  facts = useSidebarLiveFacts(enabled);
-   return null;
- };
- 
-@@ -134,3 +135,25 @@ test('the sidebar clock moves to the new local day when the time zone changes wi
+@@ -134,3 +135,18 @@ test('the sidebar clock moves to the new local day when the time zone changes wi
      process.env.TZ = zone;
    }
  });
 +
-+test('nothing is read while no shown section asks', async () => {
-+  await act(async () => applyBackgroundShellEvents('/repo', [shellStarted]));
-+  await act(async () => root.render(<Harness enabled={false} />));
-+  expect(facts.activeIds.size).toBe(0);
-+  expect(facts.unreadIds.size).toBe(0);
-+});
-+
 +test('In work ranks a session idling on an extension wait as running', async () => {
-+  let attention: SidebarTurnAndBlockingFacts | undefined;
++  let attention: SidebarAttentionFacts | undefined;
 +  const AttentionHarness = () => {
 +    attention = useSidebarAttentionFacts(true);
 +    return null;
@@ -281,29 +169,28 @@ index 1eb4ceb78..1c2906654 100644
 +  await act(async () => applyExtensionWaits(2, 'waiting', []));
 +});
 diff --git a/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.ts b/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.ts
-index 6f14d72d7..f537be83e 100644
+index 6f14d72d7..62d8bdd00 100644
 --- a/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.ts
-@@ -34,6 +34,54 @@ const selectTurnOutcomeKey = (state: ReturnType<typeof useGlobalSessionsStore.ge
+@@ -34,6 +34,41 @@ const selectTurnOutcomeKey = (state: ReturnType<typeof useGlobalSessionsStore.ge
    return `${unread.sort().join(',')}|${failed.sort().join(',')}`;
  };
  
-+/**
-+ * The live state In work ranks its rows by: sessions whose turn is open
-+ * (background work included) and sessions with a permission, a question or a
-+ * page waiting on the user. It reads no session library, so a recency-only
-+ * update does not run it again; the unread scan stays with the section
-+ * filters that need it.
-+ */
-+export type SidebarTurnAndBlockingFacts = {
-+  activeIds: ReadonlySet<string>;
-+  blockingIds: ReadonlySet<string>;
++const selectUnreadKey = (state: ReturnType<typeof useGlobalSessionsStore.getState>): string => {
++  const unread: string[] = [];
++  for (const session of state.entityById.values()) if (isSessionUnread(session)) unread.push(session.id);
++  return unread.sort().join(',');
 +};
 +
-+const EMPTY_TURN_AND_BLOCKING: SidebarTurnAndBlockingFacts = { activeIds: EMPTY_IDS, blockingIds: EMPTY_IDS };
++export type SidebarAttentionFacts = {
++  activeIds: ReadonlySet<string>;
++  blockingIds: ReadonlySet<string>;
++  unreadIds: ReadonlySet<string>;
++};
 +
-+const useSidebarTurnAndBlocking = (enabled: boolean): SidebarTurnAndBlockingFacts => {
-+  // Membership of these sets changes only when a turn or its background work starts or ends.
++const EMPTY_ATTENTION: SidebarAttentionFacts = { activeIds: EMPTY_IDS, blockingIds: EMPTY_IDS, unreadIds: EMPTY_IDS };
++
++export const useSidebarAttentionFacts = (enabled: boolean): SidebarAttentionFacts => {
 +  const activeIds = useGlobalSessionStatusStore((state) => (enabled ? state.activeSessionIds : EMPTY_IDS));
 +  const workflowIds = useWorkflowActivityStore((state) => (enabled ? state.runningSessionIds : EMPTY_IDS));
 +  const shellIds = useBackgroundShellsStore((state) => (enabled ? state.sessionIds : EMPTY_IDS));
@@ -311,36 +198,24 @@ index 6f14d72d7..f537be83e 100644
 +  const prWatches = usePrWatchStore((state) => (enabled ? state.bySession : EMPTY_PR_WATCHES));
 +  const extensionWaits = useExtensionWaitsStore((state) => (enabled ? state.bySession : EMPTY_EXTENSION_WAITS));
 +  const blocking = useGlobalBlockingRequestsStore((state) => (enabled ? state.bySession : EMPTY_BLOCKING));
++  const unreadKey = useGlobalSessionsStore(React.useCallback((state) => (enabled ? selectUnreadKey(state) : ''), [enabled]));
 +  return React.useMemo(() => {
-+    if (!enabled) return EMPTY_TURN_AND_BLOCKING;
++    if (!enabled) return EMPTY_ATTENTION;
 +    return {
 +      activeIds: collectOpenTurnSessionIds(activeIds, [workflowIds, shellIds, imageIds, prWatches.keys(), extensionWaits.keys()]),
 +      blockingIds: new Set([...blocking].flatMap(([sessionId, pending]) => (
 +        pending.permissions.length + pending.forms.length + pending.pages.length > 0 ? [sessionId] : []
 +      ))),
++      unreadIds: new Set(unreadKey ? unreadKey.split(',') : []),
 +    };
-+  }, [activeIds, blocking, enabled, extensionWaits, imageIds, prWatches, shellIds, workflowIds]);
++  }, [activeIds, blocking, enabled, extensionWaits, imageIds, prWatches, shellIds, unreadKey, workflowIds]);
 +};
 +
-+/** The live state In work ranks by, subscribed only while In work is shown. */
-+export const useSidebarAttentionFacts = (enabled: boolean): SidebarTurnAndBlockingFacts => (
-+  useSidebarTurnAndBlocking(enabled)
-+);
-+
-+/**
-+ * The live state the user's sections filter on, subscribed only while a shown
-+ * section asks for it: membership in those sections changes on every turn,
-+ * and nothing else in the list needs to rebuild for it.
-+ *
-+ * OpenCode stamps a turn's end on the record even when the session only idles
-+ * on background work, so a session whose turn is still open counts as running
-+ * and not as unread, as its row reads.
-+ */
  export const useSidebarLiveFacts = (enabled: boolean): SidebarLiveFacts => {
    const activeIds = useGlobalSessionStatusStore((state) => (enabled ? state.activeSessionIds : EMPTY_IDS));
    const workflowIds = useWorkflowActivityStore((state) => (enabled ? state.runningSessionIds : EMPTY_IDS));
 diff --git a/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts b/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
-index c79130d15..8904a9fa0 100644
+index c79130d15..837f7cdef 100644
 --- a/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
 @@ -1,6 +1,6 @@
@@ -357,30 +232,24 @@ index c79130d15..8904a9fa0 100644
  });
 +
 +describe('buildInWorkAttention', () => {
-+  const attentionFor = (record: Session, activeIds: ReadonlySet<string> = new Set(), blockingIds: ReadonlySet<string> = new Set()) => buildInWorkAttention(
++  const attentionFor = (record: Session, activeIds: ReadonlySet<string> = new Set(), blockingIds: ReadonlySet<string> = new Set(), unreadIds: ReadonlySet<string> = new Set()) => buildInWorkAttention(
 +    { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1' },
-+    { sessionById: new Map([['s1', record]]), childrenMap: new Map(), activeIds, blockingIds },
++    { sessionById: new Map([['s1', record]]), childrenMap: new Map(), activeIds, blockingIds, unreadIds },
 +  );
 +
 +  test('a work ranks a waiting request, then its own turn, unread, or a done hint', () => {
 +    expect(attentionFor(session({}), new Set(['s1']))).toMatchObject({ running: true, needsAnswer: false, unread: false, looksDone: false });
 +    expect(attentionFor(session({}), new Set(), new Set(['s1']))).toMatchObject({ needsAnswer: true, running: false });
-+    expect(attentionFor({ ...session({}), time: { created: 1, updated: 2, idle: 5, viewed: 4 } })).toMatchObject({ unread: true, running: false });
++    expect(attentionFor(session({}), new Set(), new Set(), new Set(['s1']))).toMatchObject({ unread: true, running: false });
 +    expect(attentionFor(session({ openchamber: { work: { state: 'open', suggestDoneAt: 3 } } }))).toMatchObject({ looksDone: true });
 +    expect(attentionFor(session({}))).toMatchObject({ needsAnswer: false, running: false, unread: false, looksDone: false });
 +  });
 +});
 diff --git a/packages/ui/src/components/session/sidebar/sections/workFacts.ts b/packages/ui/src/components/session/sidebar/sections/workFacts.ts
-index 461b5e9a9..cc9073ee9 100644
+index 461b5e9a9..bb6d56f6b 100644
 --- a/packages/ui/src/components/session/sidebar/sections/workFacts.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/workFacts.ts
-@@ -1,4 +1,5 @@
- import { z } from 'zod';
-+import { isSessionUnread } from '@/sync/session-unread';
- import type { Session } from '@/lib/opencode/model';
- import { getLinkedIssues, isLinkedChange } from '@/lib/linkedIssues';
- import { getSessionGoal } from '@/lib/sessionGoalMetadata';
-@@ -7,7 +8,7 @@ import { getSessionPinList } from '@/lib/sessionPins';
+@@ -7,7 +7,7 @@ import { getSessionPinList } from '@/lib/sessionPins';
  import { getSessionWork, isDoneSuggested } from '@/lib/sessionWorkMetadata';
  import { DEFAULT_PIN_LIST, type SidebarWorkFacts } from '@/lib/sidebarSections';
  import type { SessionNode } from '../types';
@@ -389,38 +258,29 @@ index 461b5e9a9..cc9073ee9 100644
  
  export type SidebarLiveFacts = {
    activeIds: ReadonlySet<string>;
-@@ -67,7 +68,8 @@ type FactsContext = {
+@@ -67,7 +67,7 @@ type FactsContext = {
    folderByMember: ReadonlyMap<string, SidebarFolderMembership>;
  };
  
 -const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
-+/** Every session of a work, the subagents included, and its top-level ones. */
 +const collectWorkSessions = (ref: SidebarWorkRef, context: Pick<FactsContext, 'sessionById' | 'childrenMap'>) => {
    const all: Session[] = [];
    if (ref.kind === 'group') {
      const stack: SessionNode[] = [...ref.group.sessions];
-@@ -130,3 +132,24 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
+@@ -130,3 +130,16 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
      ],
    };
  };
 +
-+/**
-+ * In work's ranking for one work, read from the work's own records: a request
-+ * waiting on the user, a turn that runs, a finished turn nobody has read, or
-+ * one that looks done. It needs no whole-library unread scan, unlike
-+ * `buildSidebarWorkFacts`, so it costs the works In work lists and nothing else.
-+ */
 +export const buildInWorkAttention = (
 +  ref: SidebarWorkRef,
-+  context: Pick<FactsContext, 'sessionById' | 'childrenMap'> & { activeIds: ReadonlySet<string>; blockingIds: ReadonlySet<string> },
++  context: Pick<FactsContext, 'sessionById' | 'childrenMap'> & Pick<SidebarLiveFacts, 'activeIds' | 'blockingIds' | 'unreadIds'>,
 +): InWorkAttention => {
 +  const { all, top } = collectWorkSessions(ref, context);
 +  return {
 +    needsAnswer: all.some((session) => context.blockingIds.has(session.id)),
 +    running: all.some((session) => context.activeIds.has(session.id)),
-+    unread: top.some((session) => isSessionUnread(session)),
-+    // The record cache the sections already parse into, not a second parse of
-+    // the same metadata on every ranking pass.
++    unread: top.some((session) => context.unreadIds.has(session.id)),
 +    looksDone: top.some((session) => recordFacts(session).looksDone),
 +  };
 +};
@@ -474,14 +334,13 @@ index aaf277d0d..93f918ee3 100644
      const index = buildSidebarWorkIndex([section]);
      // Listed newest first: lonely (30), w1 (20), root (10). The worktree's
 diff --git a/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts b/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts
-index a000ded84..ee8071734 100644
+index a000ded84..828cc5f55 100644
 --- a/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts
 +++ b/packages/ui/src/components/session/sidebar/works/sidebarWorks.ts
-@@ -153,6 +153,45 @@ export const selectInWorkSessions = (
+@@ -153,6 +153,29 @@ export const selectInWorkSessions = (
    });
  };
  
-+/** The live state In work ranks a work by, as the work facts read it. */
 +export type InWorkAttention = {
 +  needsAnswer: boolean;
 +  running: boolean;
@@ -489,12 +348,6 @@ index a000ded84..ee8071734 100644
 +  looksDone: boolean;
 +};
 +
-+/**
-+ * In work's rows, most urgent first: a work waiting on the user's answer, then
-+ * one whose turn runs, then one whose finished turn is unread or looks done,
-+ * then the rest. The sort is stable, so each tier keeps the lifecycle order it
-+ * was given.
-+ */
 +export const orderInWorkWorksByAttention = (
 +  refs: readonly SidebarWorkRef[],
 +  attentionOf: (ref: SidebarWorkRef) => InWorkAttention,
@@ -511,31 +364,268 @@ index a000ded84..ee8071734 100644
 +    .map((entry) => entry.ref);
 +};
 +
-+/**
-+ * Where each worktree work's archived sessions hold it in `orderedSessions`,
-+ * by work key: a position between two listed sessions, before the first
-+ * unpinned top-level session that was last active before the newest archived
-+ * session of the worktree. Archiving a session is not work, so the worktree
-+ * keeps the place its newest session gave it instead of falling to the next
-+ * one's. Top-level sessions are listed newest first after the pinned ones,
-+ * which is what makes the position well defined.
-+ */
  export const buildWorktreeArchiveAnchors = ({
    groupWorks,
    archivedSessions,
 diff --git a/packages/ui/src/components/ui/number-input.tsx b/packages/ui/src/components/ui/number-input.tsx
-index fcb14db9c..c9f7e2779 100644
+index fcb14db9c..afac603e3 100644
 --- a/packages/ui/src/components/ui/number-input.tsx
 +++ b/packages/ui/src/components/ui/number-input.tsx
-@@ -247,6 +247,11 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
+@@ -247,6 +247,8 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
      if (isMobile) {
        return (
          <div
-+          // The mobile stepper renders no input, so the label that names the
-+          // value has to sit on the group: the step buttons and the value are
-+          // then announced inside a control the user can name.
 +          role="group"
 +          aria-label={props['aria-label']}
            className={cn(
              "oc-surface-elevated flex h-8 shrink-0 items-stretch overflow-x-hidden overflow-y-hidden rounded-lg border border-border bg-surface-elevated select-none overscroll-contain",
              "[-webkit-user-select:none] [-webkit-touch-callout:none]",
+diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
+index e65e10a65..a7c323854 100644
+--- a/packages/ui/src/hooks/DOCUMENTATION.md
++++ b/packages/ui/src/hooks/DOCUMENTATION.md
+@@ -74,6 +74,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
+ - `useKeyProviders` reads the OpenCode providers that have a key, with what each means for the committed address. It reports `failed` when the read fails, so Settings shows an error and Retry, not an empty list. It keeps an answer with the address it was read for and shows only the provider list from an older address, with `matches` and `approved` cleared, so a half-typed address never selects a provider. The Key choice in Settings → Voice preselects the provider the server's `matches` names when the user has not chosen; a preselected provider is still asked about like any other, and its key goes only after the user taps Send key for that provider and server (`approved`). The browser sends only the user's choice (`keyProvider`: an id, `''` for none, absent while unchosen) and the server applies the same rule when it sends the key. The hook reads the list again on Retry of a failed voice-list read and after any Send key (`markKeyProvidersStale`, which every Key choice listens to), so a key that changed while Settings stayed open shows Send key again and a grant given in Dictation clears the same prompt in read-aloud, and vice versa. The voice list reads again only for a grant on its own server (`markKeyProvidersStale` carries the origin of an `added` or `kept` approval, and of Retry); a refused or failed approval, or a grant for another server, leaves a working list alone. A refusal is shown only for the provider, server and runtime it was sent for. An approval that fails (the request cannot be made, or the answer is not JSON or is a 5xx) shows its own line, "The approval could not be saved. Try again.", under the same rule, and Send key stays for another tap; when the provider list then cannot be read either, the field shows that error and Retry instead.
+ - The OpenChamber server alone decides whether a voice-list read carries the stored speech key (`packages/web/server/lib/tts/DOCUMENTATION.md`); the client holds no approvals, and the read names only the address. Opening the page, leaving the URL field and switching runtimes send only that read. Saving a key names the committed address, and only while the field shows it. The action beside a failed read and Preview send a separate approval first, with the id of the key the server last named on this runtime (`lib/voice/speechServerKey.ts`); without an id there is no known key to approve. A failed or refused approval still lets Retry read again, without the key. These two approve only the typed key: approving an OpenCode provider's key is the job of the Key choice's own action, which names the provider and the server, so a Retry never records one.
+ - Settings reads available OpenCode providers even before any approval exists. Only the committed address's HTTP(S) origin is sent in the lookup query. If the address has no valid origin, the query parameter is omitted. Voice requests skip that lookup when a typed key takes priority, the choice is None, or no provider approval applies to the requested origin. The built-in OpenCode `public` placeholder does not appear in Settings.
++- `useInWorkOrder` ranks the sidebar's In work block by what needs the user and holds its order under a mouse pointer or keyboard focus; the rules are in `components/session/sidebar/DOCUMENTATION.md` (In work). It owns the hold's DOM checks: a one-time document `focusin` listener after a blur, and a layout effect that checks the held focus is still there after the live facts or session records change.
+ - `useGrowingList` mounts a long picker list in steps as its end comes into view, so pickers need no pages.
+ 
+ ### Polling and control-stream synchronization
+diff --git a/packages/ui/src/hooks/useInWorkOrder.test.tsx b/packages/ui/src/hooks/useInWorkOrder.test.tsx
+new file mode 100644
+index 000000000..d4a3ad9e2
+--- /dev/null
++++ b/packages/ui/src/hooks/useInWorkOrder.test.tsx
+@@ -0,0 +1,109 @@
++import React, { act } from 'react';
++import { createRoot } from 'react-dom/client';
++import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
++import type { Session } from '@/lib/opencode/model';
++import { replaceGlobalSessionStatusById } from '@/sync/global-session-status';
++import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
++import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
++import type { SidebarWorkRef } from '@/components/session/sidebar/works/sidebarWorks';
++import { nextInWorkHold, RELEASED_IN_WORK_HOLD, useInWorkOrder } from './useInWorkOrder';
++
++const record = (id: string): Session => ({
++  id, projectID: 'p', directory: '/repo', title: id, cost: 0,
++  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
++  time: { created: 1, updated: 2 },
++});
++const ref = (id: string): SidebarWorkRef => ({ kind: 'session', key: `session:${id}`, projectId: 'p', rootSessionId: id });
++const sessionById = new Map(['a', 'b', 'c'].map((id) => [id, record(id)]));
++const childrenMap = new Map<string, readonly Session[]>();
++const lifecycle = [ref('a'), ref('b'), ref('c')];
++const keys = (refs: readonly SidebarWorkRef[]) => refs.map((entry) => entry.key);
++
++let dom: ReturnType<typeof installHookTestDom>;
++let root: ReturnType<typeof createRoot>;
++let order: ReturnType<typeof useInWorkOrder>;
++const shownKeysRef: React.RefObject<readonly string[]> = { current: [] };
++
++const Harness = () => {
++  order = useInWorkOrder({ enabled: true, sessionById, childrenMap, shownKeysRef, holdProjects: () => undefined });
++  return null;
++};
++
++const shown = () => order.hold(order.rank(lifecycle));
++
++beforeEach(async () => {
++  replaceGlobalSessionStatusById(new Map());
++  dom = installHookTestDom();
++  root = createRoot(dom.container);
++  await act(async () => root.render(<Harness />));
++});
++
++afterEach(async () => {
++  await act(async () => root.unmount());
++  dom.restore();
++  replaceGlobalSessionStatusById(new Map());
++  useGlobalSessionsStore.getState().resetForRuntimeSwitch();
++});
++
++test('a work whose turn starts moves to the top of In work', async () => {
++  expect(keys(shown())).toEqual(['session:a', 'session:b', 'session:c']);
++  await act(async () => replaceGlobalSessionStatusById(new Map([['c', { directory: '/repo', status: { type: 'busy' } }]])));
++  expect(keys(shown())).toEqual(['session:c', 'session:a', 'session:b']);
++});
++
++test('a work whose turn just finished ranks unread even while the sidebar keeps its older record', async () => {
++  // The sidebar reuses a record whose only change is `time.idle`, so the live store is the one that knows.
++  await act(async () => useGlobalSessionsStore.getState().upsertSessions([{ ...record('c'), time: { created: 1, updated: 2, idle: 3 } }]));
++  expect(keys(shown())).toEqual(['session:c', 'session:a', 'session:b']);
++});
++
++describe('nextInWorkHold', () => {
++  const shownKeys = ['session:a', 'session:b'];
++  const live = ['session:b', 'session:a'];
++  const row = new EventTarget();
++  const menu = new EventTarget();
++  const composer = new EventTarget();
++
++  test('the pointer leaving keeps the hold while keyboard focus is inside', () => {
++    let state = nextInWorkHold(RELEASED_IN_WORK_HOLD, { type: 'focus', target: row, focusHeld: true }, shownKeys);
++    state = nextInWorkHold(state, { type: 'pointer', inside: true, focusHeld: true }, live);
++    state = nextInWorkHold(state, { type: 'pointer', inside: false, focusHeld: true }, live);
++    expect(state.keys).toEqual(shownKeys);
++  });
++
++  test('focus leaving keeps the hold while the pointer is over the list', () => {
++    let state = nextInWorkHold(RELEASED_IN_WORK_HOLD, { type: 'pointer', inside: true, focusHeld: false }, shownKeys);
++    state = nextInWorkHold(state, { type: 'focus', target: row, focusHeld: true }, live);
++    state = nextInWorkHold(state, { type: 'blur', to: null }, live);
++    expect(state.keys).toEqual(shownKeys);
++    expect(nextInWorkHold(state, { type: 'pointer', inside: false, focusHeld: false }, live).keys).toBeNull();
++  });
++
++  test('focus handed to a menu the list opened keeps the order without releasing in between', () => {
++    let state = nextInWorkHold(RELEASED_IN_WORK_HOLD, { type: 'focus', target: row, focusHeld: true }, shownKeys);
++    state = nextInWorkHold(state, { type: 'blur', to: menu }, live);
++    expect(state.keys).toEqual(shownKeys);
++    state = nextInWorkHold(state, { type: 'focus', target: menu, focusHeld: false }, live);
++    expect(state.keys).toEqual(shownKeys);
++    expect(nextInWorkHold(state, { type: 'focus', target: menu, focusHeld: false }, live).keys).toEqual(shownKeys);
++    expect(nextInWorkHold(state, { type: 'recheck', focusHeld: true }, live).keys).toEqual(shownKeys);
++    expect(nextInWorkHold(state, { type: 'blur', to: null }, live).keys).toBeNull();
++  });
++
++  test('focus moving to something outside the list releases once it lands', () => {
++    let state = nextInWorkHold(RELEASED_IN_WORK_HOLD, { type: 'focus', target: row, focusHeld: true }, shownKeys);
++    state = nextInWorkHold(state, { type: 'blur', to: composer }, live);
++    expect(nextInWorkHold(state, { type: 'recheck', focusHeld: false }, live).keys).toBeNull();
++  });
++
++  test('a focused row that went away without a blur releases on the next check', () => {
++    const state = nextInWorkHold(RELEASED_IN_WORK_HOLD, { type: 'focus', target: row, focusHeld: true }, shownKeys);
++    expect(nextInWorkHold(state, { type: 'recheck', focusHeld: false }, live).keys).toBeNull();
++  });
++
++  test('focus from a mouse click holds nothing once the pointer leaves', () => {
++    let state = nextInWorkHold(RELEASED_IN_WORK_HOLD, { type: 'pointer', inside: true, focusHeld: false }, shownKeys);
++    state = nextInWorkHold(state, { type: 'focus', target: row, focusHeld: false }, live);
++    expect(nextInWorkHold(state, { type: 'pointer', inside: false, focusHeld: false }, live).keys).toBeNull();
++  });
++});
+diff --git a/packages/ui/src/hooks/useInWorkOrder.ts b/packages/ui/src/hooks/useInWorkOrder.ts
+new file mode 100644
+index 000000000..844208d40
+--- /dev/null
++++ b/packages/ui/src/hooks/useInWorkOrder.ts
+@@ -0,0 +1,116 @@
++import React from 'react';
++import type { Session } from '@/lib/opencode/model';
++import { buildInWorkAttention } from '@/components/session/sidebar/sections/workFacts';
++import { useSidebarAttentionFacts } from '@/components/session/sidebar/sections/useSidebarLiveFacts';
++import { orderInWorkWorksByAttention, type SidebarWorkRef } from '@/components/session/sidebar/works/sidebarWorks';
++import { holdOrder } from '@/components/session/sidebar/list/projectSort';
++
++type InWorkHold = {
++  pointer: boolean;
++  focus: boolean;
++  keys: readonly string[] | null;
++  pending: EventTarget | null;
++  away: EventTarget | null;
++};
++
++type InWorkHoldEvent =
++  | { type: 'pointer'; inside: boolean; focusHeld: boolean }
++  | { type: 'focus'; target: EventTarget; focusHeld: boolean }
++  | { type: 'blur'; to: EventTarget | null }
++  | { type: 'recheck'; focusHeld: boolean };
++
++export const RELEASED_IN_WORK_HOLD: InWorkHold = { pointer: false, focus: false, keys: null, pending: null, away: null };
++
++const isHeld = (state: Pick<InWorkHold, 'pointer' | 'focus' | 'pending'>): boolean => state.pointer || state.focus || state.pending !== null;
++
++export const nextInWorkHold = (state: InWorkHold, event: InWorkHoldEvent, shownKeys: readonly string[]): InWorkHold => {
++  let { pointer, focus, pending, away } = state;
++  if (event.type === 'pointer') {
++    pointer = event.inside;
++    focus = event.focusHeld;
++    if (!focus) away = null;
++  } else if (event.type === 'focus') {
++    const handedOff = (pending !== null && pending === event.target) || (away !== null && away === event.target);
++    focus = handedOff || event.focusHeld;
++    away = handedOff ? event.target : null;
++    pending = null;
++  } else if (event.type === 'blur') {
++    pending = state.focus && event.to ? event.to : null;
++    focus = false;
++    away = null;
++  } else {
++    focus = event.focusHeld;
++    pending = null;
++    if (!focus) away = null;
++  }
++  const next = { pointer, focus, pending, away };
++  let keys = state.keys;
++  if (isHeld(next) && !isHeld(state)) keys = shownKeys;
++  if (!isHeld(next)) keys = null;
++  return { ...next, keys };
++};
++
++const holdsFocus = (list: Element | null, away: EventTarget | null): boolean => {
++  if (!list) return false;
++  const focused = list.ownerDocument.activeElement;
++  if (!focused) return false;
++  if (away !== null && focused === away) return true;
++  return list.contains(focused) && focused.matches(':focus-visible');
++};
++
++type InWorkOrderInput = {
++  enabled: boolean;
++  sessionById: ReadonlyMap<string, Session>;
++  childrenMap: ReadonlyMap<string, readonly Session[]>;
++  shownKeysRef: React.RefObject<readonly string[]>;
++  holdProjects: (hold: boolean) => void;
++};
++
++export const useInWorkOrder = ({ enabled, sessionById, childrenMap, shownKeysRef, holdProjects }: InWorkOrderInput) => {
++  const { activeIds, blockingIds, unreadIds } = useSidebarAttentionFacts(enabled);
++  const [heldOrder, setHeldOrder] = React.useState<readonly string[] | null>(null);
++  const holdRef = React.useRef<InWorkHold>(RELEASED_IN_WORK_HOLD);
++  const listRef = React.useRef<HTMLDivElement | null>(null);
++  const apply = React.useCallback((event: InWorkHoldEvent): void => {
++    const next = nextInWorkHold(holdRef.current, event, shownKeysRef.current);
++    if (next.keys !== holdRef.current.keys) setHeldOrder(next.keys);
++    holdRef.current = next;
++  }, [shownKeysRef]);
++  React.useLayoutEffect(() => {
++    if (holdRef.current.focus && holdRef.current.pending === null) {
++      apply({ type: 'recheck', focusHeld: holdsFocus(listRef.current, holdRef.current.away) });
++    }
++  }, [activeIds, apply, blockingIds, heldOrder, sessionById]);
++  const rank = React.useCallback((works: readonly SidebarWorkRef[]): SidebarWorkRef[] => {
++    const context = { sessionById, childrenMap, activeIds, blockingIds, unreadIds };
++    return orderInWorkWorksByAttention(works, (ref) => buildInWorkAttention(ref, context));
++  }, [activeIds, blockingIds, childrenMap, sessionById, unreadIds]);
++  const hold = React.useCallback((works: readonly SidebarWorkRef[]): readonly SidebarWorkRef[] => (
++    heldOrder ? holdOrder(works, heldOrder, (ref) => ref.key) : works
++  ), [heldOrder]);
++  const holdProps = React.useMemo(() => ({
++    ref: listRef,
++    onPointerEnter: (event: React.PointerEvent<HTMLDivElement>) => {
++      if (event.pointerType !== 'mouse') return;
++      holdProjects(true);
++      apply({ type: 'pointer', inside: true, focusHeld: holdsFocus(event.currentTarget, holdRef.current.away) });
++    },
++    onPointerLeave: (event: React.PointerEvent<HTMLDivElement>) => {
++      holdProjects(false);
++      apply({ type: 'pointer', inside: false, focusHeld: holdsFocus(event.currentTarget, holdRef.current.away) });
++    },
++    onFocus: (event: React.FocusEvent<HTMLDivElement>) => {
++      apply({ type: 'focus', target: event.target, focusHeld: holdsFocus(event.currentTarget, null) });
++    },
++    onBlur: (event: React.FocusEvent<HTMLDivElement>) => {
++      if (event.currentTarget.contains(event.relatedTarget)) return;
++      apply({ type: 'blur', to: event.relatedTarget });
++      const { pending } = holdRef.current;
++      if (pending === null) return;
++      event.currentTarget.ownerDocument.addEventListener('focusin', () => {
++        if (holdRef.current.pending === pending) apply({ type: 'recheck', focusHeld: false });
++      }, { once: true });
++    },
++  }), [apply, holdProjects]);
++  return React.useMemo(() => ({ rank, hold, holdProps }), [hold, holdProps, rank]);
++};

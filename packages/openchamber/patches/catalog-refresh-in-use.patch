@@ -1,5 +1,5 @@
 diff --git a/.agents/skills/opencode-v2/SKILL.md b/.agents/skills/opencode-v2/SKILL.md
-index 37a0b62fa..5a6860094 100644
+index 45c2f066b..955ef7ffb 100644
 --- a/.agents/skills/opencode-v2/SKILL.md
 +++ b/.agents/skills/opencode-v2/SKILL.md
 @@ -57,7 +57,9 @@ a directory, and only one the user is working in:
@@ -26,35 +26,131 @@ index b37b4aecd..406aebea6 100644
  - Treat startup 502/503 as transient with bounded retry/recovery.
  - A retry loop requires a real failure signal; swallowed errors disable retries.
  - Preserve previous authoritative state during transient bootstrap/reconnect failures.
+diff --git a/packages/ui/src/components/multirun/ModelMultiSelect.tsx b/packages/ui/src/components/multirun/ModelMultiSelect.tsx
+index acb026038..cff521aed 100644
+--- a/packages/ui/src/components/multirun/ModelMultiSelect.tsx
++++ b/packages/ui/src/components/multirun/ModelMultiSelect.tsx
+@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
+ import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
+ import { useUIStore } from '@/stores/useUIStore';
+ import { useModelLists } from '@/hooks/useModelLists';
++import { useCatalogReader } from '@/hooks/useCatalogReader';
+ import { isRightToLeft, useI18n } from '@/lib/i18n';
+ import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
+ import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
+@@ -98,6 +99,7 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
+ }) => {
+   const { t } = useI18n();
+   const catalogDirectory = useSpaceCatalogDirectory(spaceTarget?.directory);
++  useCatalogReader(catalogDirectory);
+   const providers: ModelPickerProvider[] = useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory));
+   const toggleFavoriteModel = useUIStore((state) => state.toggleFavoriteModel);
+   const isFavoriteModel = useUIStore((state) => state.isFavoriteModel);
+diff --git a/packages/ui/src/components/multirun/spacePickerCatalogReader.test.tsx b/packages/ui/src/components/multirun/spacePickerCatalogReader.test.tsx
+new file mode 100644
+index 000000000..5d77446b7
+--- /dev/null
++++ b/packages/ui/src/components/multirun/spacePickerCatalogReader.test.tsx
+@@ -0,0 +1,70 @@
++import { afterEach, beforeEach, expect, test } from 'bun:test';
++import { Window } from 'happy-dom';
++import React, { act } from 'react';
++import type { Root } from 'react-dom/client';
++
++import { I18nProvider } from '@/lib/i18n';
++import { useConfigStore } from '@/stores/useConfigStore';
++import { catalogReaderDirectories } from '@/stores/catalogReaders';
++import { ModelMultiSelect } from './ModelMultiSelect';
++import { ModelSelector } from '@/components/sections/agents/ModelSelector';
++
++// A catalog event re-reads only directories in use. A picker that lists an
++// isolated space's models has to count that space, or a provider change there
++// leaves Add Model and Fuse on the old list while another chat is selected.
++const SPACE = '/spaces/0123456789ab/project';
++
++let windowInstance: Window;
++let host: HTMLDivElement;
++let root: Root;
++let descriptors: Map<string, PropertyDescriptor | undefined>;
++let initialConfig: ReturnType<typeof useConfigStore.getState>;
++
++beforeEach(async () => {
++  windowInstance = new Window();
++  initialConfig = useConfigStore.getState();
++  const globals = {
++    window: windowInstance,
++    document: windowInstance.document,
++    HTMLElement: windowInstance.HTMLElement,
++    Element: windowInstance.Element,
++    Node: windowInstance.Node,
++    Event: windowInstance.Event,
++    ResizeObserver: windowInstance.ResizeObserver,
++    localStorage: windowInstance.localStorage,
++    sessionStorage: windowInstance.sessionStorage,
++    IS_REACT_ACT_ENVIRONMENT: true,
++    fetch: async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => '' }),
++  };
++  descriptors = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
++  Object.assign(globalThis, globals);
++  host = document.createElement('div');
++  document.body.append(host);
++  const { createRoot } = await import('react-dom/client');
++  root = createRoot(host);
++  // SAFETY: the pickers read only providers and providersLoaded of the space's snapshot.
++  useConfigStore.setState({
++    activeDirectoryKey: '/workspace/chat',
++    directoryScoped: { ...initialConfig.directoryScoped, [SPACE]: { ...initialConfig.directoryScoped[SPACE], providers: [], agents: [], providersLoaded: true } as never },
++  });
++});
++
++afterEach(async () => {
++  try {
++    await act(async () => root.unmount());
++  } finally {
++    useConfigStore.setState(initialConfig);
++    windowInstance.close();
++    for (const [name, descriptor] of descriptors) {
++      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
++      else Reflect.deleteProperty(globalThis, name);
++    }
++  }
++});
++
++test('a model picker listing a space catalog counts that space as in use', async () => {
++  await act(async () => root.render(<I18nProvider><ModelSelector providerId="" modelId="" onChange={() => {}} spaceDirectory={SPACE} /></I18nProvider>));
++  expect(catalogReaderDirectories()).toEqual([SPACE]);
++  await act(async () => root.render(<I18nProvider><ModelMultiSelect selectedModels={[]} onAdd={() => {}} onRemove={() => {}} spaceTarget={{ requestId: null, directory: SPACE }} /></I18nProvider>));
++  expect(catalogReaderDirectories()).toEqual([SPACE]);
++});
 diff --git a/packages/ui/src/components/sections/agents/ModelSelector.tsx b/packages/ui/src/components/sections/agents/ModelSelector.tsx
-index 1b59a431a..5e54a00ae 100644
+index 1b59a431a..d8ebfc248 100644
 --- a/packages/ui/src/components/sections/agents/ModelSelector.tsx
 +++ b/packages/ui/src/components/sections/agents/ModelSelector.tsx
 @@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
  import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
  import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
  import { useUIStore } from '@/stores/useUIStore';
-+import { useCatalogReader } from '@/stores/catalogReaders';
++import { useCatalogReader } from '@/hooks/useCatalogReader';
  import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
  import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
  import { useSpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
-@@ -69,6 +70,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
-         : null), [autoReady, offerAuto, t]);
-     const isAutoSelected = isAutoModel(providerId, modelId);
+@@ -71,6 +72,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
      const { isReady, isUnavailable } = useOpenCodeReadiness('models', directory);
-+    useCatalogReader(directory);
      const canOpen = isReady && !disabled;
      const spaceCatalog = useSpaceCatalogDirectory(spaceDirectory);
++    useCatalogReader(directory ?? spaceCatalog);
      const providers: ModelPickerProvider[] = useConfigStore((state) => directory === undefined
+         ? selectProvidersForDirectory(state, spaceCatalog) : selectProvidersForDirectory(state, directory));
+     const loadProviders = useConfigStore((state) => state.loadProviders);
 diff --git a/packages/ui/src/components/sections/commands/AgentSelector.tsx b/packages/ui/src/components/sections/commands/AgentSelector.tsx
-index c8dff6c96..620f4357e 100644
+index c8dff6c96..2ea59a4f1 100644
 --- a/packages/ui/src/components/sections/commands/AgentSelector.tsx
 +++ b/packages/ui/src/components/sections/commands/AgentSelector.tsx
 @@ -10,6 +10,7 @@ import {
  import { useAgentsStore, filterVisibleAgents } from '@/stores/useAgentsStore';
  import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
  import { useUIStore } from '@/stores/useUIStore';
-+import { useCatalogReader } from '@/stores/catalogReaders';
++import { useCatalogReader } from '@/hooks/useCatalogReader';
  import { useDeviceInfo } from '@/lib/device';
  import { cn } from '@/lib/utils';
  import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
@@ -66,36 +162,134 @@ index c8dff6c96..620f4357e 100644
      const configAgents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
      const agentsStoreAgents = useAgentsStore((state) => state.agents);
      const loadAgentsStore = useAgentsStore((state) => state.loadAgents);
+diff --git a/packages/ui/src/components/views/SettingsView.test.tsx b/packages/ui/src/components/views/SettingsView.test.tsx
+index 3ee3c91d4..8d18f7e9f 100644
+--- a/packages/ui/src/components/views/SettingsView.test.tsx
++++ b/packages/ui/src/components/views/SettingsView.test.tsx
+@@ -115,4 +115,24 @@ describe('SettingsView voice search availability', () => {
+       expect(input.value).toBe('endpoint path');
+     });
+   }
++
++  // A directory in use is read again on every config event, which starts its
++  // OpenCode location. The shell resolves the Settings project on every page,
++  // including those that list no catalog.
++  test('the Settings shell does not count its project as a catalog reader', async () => {
++    const { useProjectsStore } = await import('@/stores/useProjectsStore');
++    const { useUIStore } = await import('@/stores/useUIStore');
++    const { catalogReaderDirectories } = await import('@/stores/catalogReaders');
++    const previousProjects = useProjectsStore.getState();
++    const previousPath = useUIStore.getState().settingsProjectPath;
++    try {
++      useProjectsStore.setState({ projects: [{ id: 'a', path: '/workspace/a' }, { id: 'b', path: '/workspace/b' }], activeProjectId: 'a' });
++      useUIStore.setState({ settingsProjectPath: '/workspace/b' });
++      await act(async () => root.render(<I18nProvider><SettingsView visiblePageSlugs={['appearance']} /></I18nProvider>));
++      expect(catalogReaderDirectories()).toEqual([]);
++    } finally {
++      useProjectsStore.setState(previousProjects);
++      useUIStore.setState({ settingsProjectPath: previousPath });
++    }
++  });
+ });
+diff --git a/packages/ui/src/components/views/SettingsView.tsx b/packages/ui/src/components/views/SettingsView.tsx
+index 17c8224a9..e6099265c 100644
+--- a/packages/ui/src/components/views/SettingsView.tsx
++++ b/packages/ui/src/components/views/SettingsView.tsx
+@@ -8,7 +8,7 @@ import {
+ import { useUIStore } from '@/stores/useUIStore';
+ import { useConfigStore } from '@/stores/useConfigStore';
+ import { useEnterpriseMode, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
+-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
++import { useResolvedSettingsDirectory } from '@/hooks/useSettingsDirectory';
+ import { useProjectsStore } from '@/stores/useProjectsStore';
+ import { useAgentsStore } from '@/stores/useAgentsStore';
+ import { useCommandsStore } from '@/stores/useCommandsStore';
+@@ -283,7 +283,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
+   }, [isMobile, mobileStage, newSettingPages, settingsSlug, visiblePages, searchAvailabilityCtx]);
+ 
+   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
+-  const settingsDirectory = useSettingsDirectory();
++  const settingsDirectory = useResolvedSettingsDirectory();
+   const catalogReloadRevision = useConfigStore((state) => state.catalogReloadRevision);
+ 
+   React.useEffect(() => {
+diff --git a/packages/ui/src/hooks/useCatalogReader.ts b/packages/ui/src/hooks/useCatalogReader.ts
+new file mode 100644
+index 000000000..5fe377ecd
+--- /dev/null
++++ b/packages/ui/src/hooks/useCatalogReader.ts
+@@ -0,0 +1,6 @@
++import React from 'react';
++import { registerCatalogReader } from '@/stores/catalogReaders';
++
++export function useCatalogReader(directory: string | null | undefined): void {
++  React.useEffect(() => (directory ? registerCatalogReader(directory) : undefined), [directory]);
++}
 diff --git a/packages/ui/src/hooks/useSettingsDirectory.ts b/packages/ui/src/hooks/useSettingsDirectory.ts
-index 88c646f3e..e5d09ccd2 100644
+index 88c646f3e..768f1f88d 100644
 --- a/packages/ui/src/hooks/useSettingsDirectory.ts
 +++ b/packages/ui/src/hooks/useSettingsDirectory.ts
 @@ -1,6 +1,7 @@
  import type { ProjectEntry } from '@/lib/api/types';
  import { useProjectsStore } from '@/stores/useProjectsStore';
  import { useUIStore } from '@/stores/useUIStore';
-+import { useCatalogReader } from '@/stores/catalogReaders';
++import { useCatalogReader } from '@/hooks/useCatalogReader';
  
  export const resolveSettingsDirectory = (
    settingsProjectPath: string | null,
-@@ -19,6 +20,8 @@ export const useSettingsDirectory = (): string | null => {
+@@ -15,10 +16,15 @@ export const resolveSettingsDirectory = (
+   return activeProject?.path ?? null;
+ };
+ 
+-export const useSettingsDirectory = (): string | null => {
++export const useResolvedSettingsDirectory = (): string | null => {
    const settingsProjectPath = useUIStore((state) => state.settingsProjectPath);
    const projects = useProjectsStore((state) => state.projects);
    const activeProjectId = useProjectsStore((state) => state.activeProjectId);
-+  const directory = resolveSettingsDirectory(settingsProjectPath, projects, activeProjectId);
-+  useCatalogReader(directory);
- 
--  return resolveSettingsDirectory(settingsProjectPath, projects, activeProjectId);
-+  return directory;
+-
+   return resolveSettingsDirectory(settingsProjectPath, projects, activeProjectId);
  };
++
++export const useSettingsDirectory = (): string | null => {
++  const directory = useResolvedSettingsDirectory();
++  useCatalogReader(directory);
++  return directory;
++};
+diff --git a/packages/ui/src/stores/DOCUMENTATION.md b/packages/ui/src/stores/DOCUMENTATION.md
+index c65dae364..5b7c0a661 100644
+--- a/packages/ui/src/stores/DOCUMENTATION.md
++++ b/packages/ui/src/stores/DOCUMENTATION.md
+@@ -62,9 +62,11 @@ new one, and a load never joins a read that began in an older generation. It
+ waits for that read and reads again, so a refresh after a delete cannot be
+ answered by the read the delete itself started.
+ 
+-Agent refreshes keep the ambient project and each location that raised the
+-catalog event in the same batch. Settings can show a different project from the
+-app, so refreshing only the ambient cache leaves its list stale. Invalidating a
++Agent refreshes keep the ambient project and each location in use that raised
++the catalog event in the same batch. Settings can show a different project from
++the app, so refreshing only the ambient cache leaves its list stale. A location
++nobody uses is only invalidated: no read goes out, and its next reader reads it
++(which directories count as in use is in `packages/ui/src/sync/DOCUMENTATION.md`). Invalidating a
+ directory retires the Settings store, the composer store and the shared client
+ request for that key. Their older responses cannot restore a pre-change list or
+ stamp a fresh TTL over the replacement request. A runtime switch clears the
+@@ -74,7 +76,8 @@ directory maps and rejects loads captured from the previous runtime.
+ 
+ A cold OpenCode location can answer with no commands before announcing its
+ completed catalog. Command events refresh the ambient project and every named
+-location, so an open draft's list updates even when it belongs to a worktree.
++location in use, so an open draft's list updates even when it belongs to a
++worktree; a named location nobody uses is invalidated without a read.
+ A command invalidation marks that directory's pending read
+ obsolete; it publishes nothing and all its callers await one replacement read.
+ Joining the old read would keep the empty list even after `command.updated`.
 diff --git a/packages/ui/src/stores/catalogReaders.ts b/packages/ui/src/stores/catalogReaders.ts
 new file mode 100644
-index 000000000..c58066c1f
+index 000000000..c600c63fe
 --- /dev/null
 +++ b/packages/ui/src/stores/catalogReaders.ts
-@@ -0,0 +1,18 @@
-+import React from "react";
-+
+@@ -0,0 +1,12 @@
 +const readers = new Map<string, number>();
 +
 +export const catalogReaderDirectories = (): string[] => [...readers.keys()];
@@ -107,10 +301,6 @@ index 000000000..c58066c1f
 +    if (remaining > 0) readers.set(directory, remaining);
 +    else readers.delete(directory);
 +  };
-+}
-+
-+export function useCatalogReader(directory: string | null | undefined): void {
-+  React.useEffect(() => (directory ? registerCatalogReader(directory) : undefined), [directory]);
 +}
 diff --git a/packages/ui/src/stores/catalogRefresh.providers.test.ts b/packages/ui/src/stores/catalogRefresh.providers.test.ts
 index ce5d71f26..b62961e65 100644
@@ -161,8 +351,69 @@ index 026aca98d..1c34cf9da 100644
  export async function refreshStoresForCatalogKind(
    kind: CatalogKind,
    eventDirectories: readonly string[] = [],
+diff --git a/packages/ui/src/stores/config/defaultSelection.ts b/packages/ui/src/stores/config/defaultSelection.ts
+index cad33628e..e692504ce 100644
+--- a/packages/ui/src/stores/config/defaultSelection.ts
++++ b/packages/ui/src/stores/config/defaultSelection.ts
+@@ -22,7 +22,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
+ import { useSelectionStore } from '@/sync/selection-store';
+ import { notifyAutoUnavailable } from '@/lib/routing/autoUnavailableNotice';
+ import { captureConfigRuntimeContext, isConfigRuntimeContextCurrent } from './runtime';
+-import { getSyncConfig } from '@/sync/sync-refs';
++import { getFreshSyncConfig, getSyncConfig } from '@/sync/sync-refs';
+ import { opencodeClient } from '@/lib/opencode/client';
+ import { configModelIdentifier } from '@/lib/opencode/projection';
+ import { markStartupTrace } from '@/lib/startupTrace';
+@@ -172,7 +172,7 @@ export const createDefaultSelection: ConfigSlice<
+         const [, , config] = await Promise.all([
+             get().loadProviders({ directory: configDirectory, source }).catch(() => undefined),
+             get().loadAgents({ directory: configDirectory, source }).catch(() => false),
+-            getSyncConfig(configDirectory) ?? opencodeClient.getConfig(configDirectory).catch(() => undefined),
++            getFreshSyncConfig(configDirectory) ?? opencodeClient.getConfig(configDirectory).catch(() => undefined),
+         ]);
+         if (!isConfigRuntimeContextCurrent(runtimeContext)) return null;
+ 
+diff --git a/packages/ui/src/stores/useConfigStore.test.ts b/packages/ui/src/stores/useConfigStore.test.ts
+index 16e93ddcf..0f5a4a16b 100644
+--- a/packages/ui/src/stores/useConfigStore.test.ts
++++ b/packages/ui/src/stores/useConfigStore.test.ts
+@@ -306,7 +306,7 @@ describe('useConfigStore provider persistence', () => {
+     probeHealthImpl = null;
+     probeHealthOptions = [];
+     loadSettingsImpl = null;
+-    setSyncRefs({} as never, { children: new Map(), getState: () => undefined } as never, DIRECTORY);
++    setSyncRefs({} as never, { children: new Map(), getState: () => undefined, isStale: () => false } as never, DIRECTORY);
+     useSelectionStore.setState({
+       sessionModelSelections: new Map(),
+       sessionPickedModels: new Map(),
+@@ -3968,6 +3968,25 @@ describe('useConfigStore provider persistence', () => {
+       expect(resolved).toEqual({ agentName: undefined, providerId: 'wt', modelId: 'wt-model', variant: undefined });
+     });
+ 
++    // A catalog event marks the store of a directory nobody uses stale and
++    // leaves its old config in place, so a send from Plan or To-do Send must
++    // not take its defaults from that copy.
++    test('come from OpenCode when that directory\'s store holds a stale config', async () => {
++      const { ChildStoreManager } = await import('@/sync/child-store');
++      const childStores = new ChildStoreManager();
++      childStores.ensureChild(worktree, { bootstrap: false }).setState({ status: 'complete', config: { default_agent: 'build' } });
++      childStores.markStale(worktree);
++      // SAFETY: getSyncConfig reads only the child stores; the SDK argument is unused here.
++      setSyncRefs({} as never, childStores, DIRECTORY);
++      configByDirectory.set(worktree, { default_agent: 'plan' });
++      projectsState.projects[1] = { ...projectsState.projects[1], defaultModel: 'wt/wt-model' };
++
++      const resolved = await useConfigStore.getState().resolveDirectoryDefaultSelection(worktree);
++
++      expect(resolved?.agentName).toBe('plan');
++      childStores.disposeAll();
++    });
++
+     test('answer nothing once the runtime changed', async () => {
+       const agents = deferred<TestAgent[]>();
+       listAgentsImpl = () => agents.promise;
 diff --git a/packages/ui/src/sync/DOCUMENTATION.md b/packages/ui/src/sync/DOCUMENTATION.md
-index 19f17eb9e..20f154385 100644
+index 51fb4bf14..158beb92b 100644
 --- a/packages/ui/src/sync/DOCUMENTATION.md
 +++ b/packages/ui/src/sync/DOCUMENTATION.md
 @@ -326,7 +326,11 @@ client's config cache, otherwise the refresh would be answered from the copy
@@ -170,7 +421,7 @@ index 19f17eb9e..20f154385 100644
  objects already in the stores, so nothing re-renders.
  
 -Catalog events retain the locations that raised them while the burst settles. Global events and directory-store callbacks schedule the same refresh, including when the event's location already has an open child store. The Settings agent store refreshes those locations together with the ambient project. The batch belongs to the runtime and SDK that received it, and obsolete batches and responses cannot publish after a switch or reconnect.
-+Catalog events retain the locations that raised them while the burst settles. Global events and directory-store callbacks schedule the same refresh, including when the event's location already has an open child store. Once the burst settles, a location is read again only while it is in use: the current directory, the directory of the session on screen or viewed in another window, a directory with a foreground bootstrap demand (a selection, a chat column, a retry), the active project, the config store's directory, and any directory a mounted Settings page or picker reads (`useCatalogReader` in `stores/catalogReaders.ts`, registered by `useSettingsDirectory` and the Settings agent and model selectors). Those are refreshed together with the ambient project. Every other location that announced has its agent and command caches invalidated and the config store marked stale, so their next reader reads them. Its directory store keeps its `config` and is marked stale; opening the directory, through a selection demand or the sync provider's current-directory read that every surface makes, bootstraps it again. Emptying the config instead would let that bootstrap seed it with the startup global config first. The batch belongs to the runtime and SDK that received it, and obsolete batches and responses cannot publish after a switch or reconnect.
++Catalog events retain the locations that raised them while the burst settles. Global events and directory-store callbacks schedule the same refresh, including when the event's location already has an open child store. Once the burst settles, a location is read again only while it is in use: the current directory, the directory of the session on screen or viewed in another window, a directory with a foreground bootstrap demand (a selection, a chat column, a retry), the active project, the config store's directory, and any directory a mounted Settings page or picker reads (`useCatalogReader` in `hooks/useCatalogReader.ts`, counted in `stores/catalogReaders.ts`, registered by `useSettingsDirectory` on the catalog pages, not the Settings shell, and by the agent and model pickers for the directory they actually list, a space's included). Those are refreshed together with the ambient project. Every other location that announced has its agent and command caches invalidated and the config store marked stale, so their next reader reads them. Its directory store keeps its `config` for display and is marked stale, and `getFreshSyncConfig` reports no config for it, so a send that resolves that directory's defaults (Plan, To-do Send) reads OpenCode instead; opening the directory, through a selection demand or the sync provider's current-directory read that every surface makes, bootstraps it again. Emptying the config instead would let that bootstrap seed it with the startup global config first. The batch belongs to the runtime and SDK that received it, and obsolete batches and responses cannot publish after a switch or reconnect.
 +
 +### Why a catalog refresh reads only directories in use and not every location that announced
 +
@@ -338,13 +589,14 @@ index b59b6175e..1ecf4c596 100644
      manager.disposeAll();
    });
 diff --git a/packages/ui/src/sync/child-store.ts b/packages/ui/src/sync/child-store.ts
-index 451271664..bad12b81f 100644
+index 451271664..692cde02d 100644
 --- a/packages/ui/src/sync/child-store.ts
 +++ b/packages/ui/src/sync/child-store.ts
-@@ -457,6 +457,10 @@ export class ChildStoreManager {
+@@ -457,6 +457,11 @@ export class ChildStoreManager {
      return normalizedDirectory ? (this.pins.get(normalizedDirectory) ?? 0) > 0 : false
    }
  
++  isStale(directory: string): boolean { return this.staleDirectories.has(directory) }
 +  markStale(directory: string): void {
 +    if ((this.children.get(directory)?.getState().status ?? "loading") !== "loading") this.staleDirectories.add(directory)
 +  }
@@ -352,7 +604,7 @@ index 451271664..bad12b81f 100644
    ensureChild(
      directory: string,
      options?: {
-@@ -478,7 +482,7 @@ export class ChildStoreManager {
+@@ -478,7 +483,7 @@ export class ChildStoreManager {
      this.mark(normalizedDirectory)
  
      const shouldBootstrap = options?.bootstrap ?? true
@@ -361,7 +613,7 @@ index 451271664..bad12b81f 100644
        this.requestBootstrap({
          directory: normalizedDirectory,
          priority: options?.priority ?? "selected",
-@@ -520,10 +524,7 @@ export class ChildStoreManager {
+@@ -520,10 +525,7 @@ export class ChildStoreManager {
    refreshAfterStreamRestart(currentDirectory?: string | null): ReadonlySet<string> {
      const queued = new Set<string>()
      if (this.disposed) return queued
@@ -373,18 +625,18 @@ index 451271664..bad12b81f 100644
      const current = currentDirectory ? normalizePath(currentDirectory) : null
      if (current && this.staleDirectories.has(current)) {
        this.requestBootstrap({ directory: current, priority: "selected", reason: "server-connected", force: true })
-@@ -630,9 +631,8 @@ export class ChildStoreManager {
+@@ -630,10 +632,7 @@ export class ChildStoreManager {
      return result
    }
  
 -  private hasForegroundBootstrapDemand(directory: string): boolean {
 -    const demand = this.aggregateBootstrapDemand(directory)
 -    return Boolean(demand && demand.priority !== "background")
-+  hasForegroundBootstrapDemand(directory: string): boolean {
-+    return (this.aggregateBootstrapDemand(directory)?.priority ?? "background") !== "background"
-   }
+-  }
++  hasForegroundBootstrapDemand(directory: string): boolean { return (this.aggregateBootstrapDemand(directory)?.priority ?? "background") !== "background" }
  
    private reconcileBootstrapQueue(): void {
+     const directories = new Set<string>()
 diff --git a/packages/ui/src/sync/sync-catalog-refresh.ts b/packages/ui/src/sync/sync-catalog-refresh.ts
 index 32979af41..579f4b81c 100644
 --- a/packages/ui/src/sync/sync-catalog-refresh.ts
@@ -426,3 +678,27 @@ index 32979af41..579f4b81c 100644
 +    void refreshStoresForCatalogKinds(used)
    }, CATALOG_RELOAD_DEBOUNCE_MS)
  }
+diff --git a/packages/ui/src/sync/sync-refs.ts b/packages/ui/src/sync/sync-refs.ts
+index e7465670d..ac1569069 100644
+--- a/packages/ui/src/sync/sync-refs.ts
++++ b/packages/ui/src/sync/sync-refs.ts
+@@ -3,6 +3,7 @@ import type { OpenCodeClient } from "@opencode/client"
+ import type { Config } from "@/lib/opencode/model"
+ import type { ChildStoreManager } from "./child-store"
+ import { getSessionMaterializationStatus } from "./materialization"
++import { normalizePath } from "@/lib/pathNormalization"
+ import type { State } from "./types"
+ 
+ let _childStores: ChildStoreManager | null = null
+@@ -55,6 +56,11 @@ export function getSyncConfig(directory?: string): Config | undefined {
+   return config && Object.keys(config).length > 0 ? config : undefined
+ }
+ 
++export function getFreshSyncConfig(directory: string): Config | undefined {
++  const normalized = normalizePath(directory)
++  return normalized && _childStores?.isStale(normalized) ? undefined : getSyncConfig(directory)
++}
++
+ export function subscribeToSyncConfigChanges(listener: (directory: string, config: Config) => void): () => void {
+   configListeners.add(listener)
+   return () => {

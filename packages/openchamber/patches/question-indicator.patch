@@ -45,7 +45,7 @@ index 2d68ea28a..714803ecc 100644
  const BADGE_BUTTON_STYLE: React.CSSProperties = { touchAction: 'manipulation', minHeight: 0, minWidth: 0 };
  
 diff --git a/packages/ui/src/apps/MobileSessionSwitcher.tsx b/packages/ui/src/apps/MobileSessionSwitcher.tsx
-index ce36b3c60..bb20fe2b5 100644
+index ce36b3c60..8c33be2e9 100644
 --- a/packages/ui/src/apps/MobileSessionSwitcher.tsx
 +++ b/packages/ui/src/apps/MobileSessionSwitcher.tsx
 @@ -2,11 +2,14 @@ import React from 'react';
@@ -63,7 +63,15 @@ index ce36b3c60..bb20fe2b5 100644
  import { useTabletLayout } from '@/lib/device';
  import { useI18n } from '@/lib/i18n';
  import { cn } from '@/lib/utils';
-@@ -24,19 +27,23 @@ const getSessionTitle = (session: Session, fallback: string): string =>
+@@ -16,6 +19,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
+ import { useSessionMarkedUnread, useSessionUnread } from '@/sync/session-unread';
+ import { useHasSessionTurnDuration } from '@/sync/session-turn-duration';
+ import { useSessionUIStore } from '@/sync/session-ui-store';
++import { seedGlobalSessionStatusFromHost } from '@/sync/host-session-status-seed';
+ 
+ const RECENT_SESSIONS_LIMIT = 10;
+ const TABLET_POPOVER_WIDTH = 380;
+@@ -24,19 +28,23 @@ const getSessionTitle = (session: Session, fallback: string): string =>
    session.title?.trim() || fallback;
  
  const SwitcherRow: React.FC<{
@@ -90,7 +98,7 @@ index ce36b3c60..bb20fe2b5 100644
    const timeLabel = formatSessionCompactDateLabel(getSessionActivityTime(session));
  
    return (
-@@ -57,7 +64,11 @@ const SwitcherRow: React.FC<{
+@@ -57,7 +65,11 @@ const SwitcherRow: React.FC<{
            <span className="block truncate typography-micro text-muted-foreground">{meta}</span>
          ) : null}
        </span>
@@ -103,7 +111,16 @@ index ce36b3c60..bb20fe2b5 100644
          <SessionActivityIndicator
            state={turnActivity ?? 'unread'}
          />
-@@ -202,7 +213,7 @@ export const MobileSessionSwitcher: React.FC<{
+@@ -120,7 +132,7 @@ export const MobileSessionSwitcher: React.FC<{
+ 
+   React.useEffect(() => {
+     if (open) {
+-      void refreshGlobalSessionsWhenShown(GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS);
++      void refreshGlobalSessionsWhenShown(GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS).then(() => seedGlobalSessionStatusFromHost()).catch(() => undefined);
+       setShouldRender(true);
+       setIsExiting(false);
+       return;
+@@ -202,7 +214,7 @@ export const MobileSessionSwitcher: React.FC<{
                return (
                  <SwitcherRow
                    key={session.id}
@@ -129,7 +146,7 @@ index f21e6c678..fb2ec03ad 100644
 +
 diff --git a/packages/ui/src/components/session/SessionPendingMarks.test.tsx b/packages/ui/src/components/session/SessionPendingMarks.test.tsx
 new file mode 100644
-index 000000000..7119a6e02
+index 000000000..834c547c5
 --- /dev/null
 +++ b/packages/ui/src/components/session/SessionPendingMarks.test.tsx
 @@ -0,0 +1,88 @@
@@ -183,7 +200,7 @@ index 000000000..7119a6e02
 +    }
 +  });
 +
-+  test('a row draw native titles: the shield, then the question mark', async () => {
++  test('a plain row draws native titles: the shield, then the question mark', async () => {
 +    await render({ hasPermission: true, hasForm: true });
 +    expect(marks().map((mark) => mark.dataset.sessionPendingMark)).toEqual(['permission', 'form']);
 +    expect(marks().map((mark) => mark.getAttribute('aria-label'))).toEqual(['Permission required', 'Pending question']);
@@ -288,7 +305,7 @@ index 000000000..3867d3563
 +  );
 +};
 diff --git a/packages/ui/src/components/session/SessionSwitcherDropdown.tsx b/packages/ui/src/components/session/SessionSwitcherDropdown.tsx
-index 5faef6d34..7577855bf 100644
+index 5faef6d34..1c27de09d 100644
 --- a/packages/ui/src/components/session/SessionSwitcherDropdown.tsx
 +++ b/packages/ui/src/components/session/SessionSwitcherDropdown.tsx
 @@ -11,15 +11,20 @@ import {
@@ -312,7 +329,33 @@ index 5faef6d34..7577855bf 100644
  import { refreshGlobalSessions, refreshRecentGlobalSessions, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
  import { formatSessionCompactDateLabel } from './sidebar/utils';
  import type { SessionNode } from './sidebar/types';
-@@ -193,8 +198,15 @@ type SwitcherNodeProps = {
+@@ -86,6 +91,7 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
+   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+   const isNewSessionDraftOpen = useSessionUIStore((state) => state.newSessionDraft.open === true);
+   const items = useSwitcherItems(true, { scopeProjectId, currentSessionId, maxParents: RECENT_SESSIONS_LIMIT, ignorePins: true });
++  const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
+ 
+   React.useEffect(() => {
+     void (recentOnly ? refreshRecentGlobalSessions() : refreshGlobalSessions());
+@@ -119,7 +125,7 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
+ 
+     const ancestorIds = initialTarget === NEW_SESSION_SWITCHER_TARGET
+       ? []
+-      : findSwitcherItemAncestorIds(items, initialTarget);
++      : findSwitcherItemAncestorIds(items, initialTarget, showSubagentSessions);
+     if (!ancestorIds) return;
+ 
+     if (ancestorIds.some((id) => !expandedParents.has(id))) {
+@@ -137,7 +143,7 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
+       initialFocusCompleteRef.current = true;
+     });
+     return () => cancelAnimationFrame(animationFrame);
+-  }, [expandedParents, initialTarget, items]);
++  }, [expandedParents, initialTarget, items, showSubagentSessions]);
+ 
+   return (
+     <ScrollableOverlay
+@@ -193,8 +199,15 @@ type SwitcherNodeProps = {
  function SwitcherNode({ item, depth, variant, expandedParents, toggleParent, closeDropdown }: SwitcherNodeProps): React.ReactElement {
    const { node, secondaryMeta } = item;
    const session = node.session;
@@ -329,7 +372,7 @@ index 5faef6d34..7577855bf 100644
  
    return (
      <>
-@@ -205,11 +217,12 @@ function SwitcherNode({ item, depth, variant, expandedParents, toggleParent, clo
+@@ -205,11 +218,12 @@ function SwitcherNode({ item, depth, variant, expandedParents, toggleParent, clo
          secondaryMeta={secondaryMeta}
          hasChildren={hasChildren}
          isExpanded={isExpanded}
@@ -343,7 +386,7 @@ index 5faef6d34..7577855bf 100644
              <SwitcherNode
                key={childNode.session.id}
                item={{ node: childNode, projectId: item.projectId, groupDirectory: item.groupDirectory, secondaryMeta }}
-@@ -232,11 +245,12 @@ type SwitcherRowProps = {
+@@ -232,11 +246,12 @@ type SwitcherRowProps = {
    secondaryMeta: SecondaryMeta;
    hasChildren: boolean;
    isExpanded: boolean;
@@ -357,7 +400,7 @@ index 5faef6d34..7577855bf 100644
    const { t } = useI18n();
    const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
    const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
-@@ -250,6 +264,8 @@ function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isEx
+@@ -250,6 +265,8 @@ function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isEx
    const isStreaming = turnActivity !== null;
    const runningBlink = useWaitingBlink(isStreaming);
    const showUnreadDot = !isStreaming && isUnread && (!isActive || markedUnread);
@@ -366,7 +409,7 @@ index 5faef6d34..7577855bf 100644
  
    const timestamp = getSessionActivityTime(session) || Date.now();
    const timeLabel = formatSessionCompactDateLabel(timestamp);
-@@ -341,7 +357,11 @@ function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isEx
+@@ -341,7 +358,11 @@ function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isEx
          ) : null}
        </div>
  
@@ -380,7 +423,7 @@ index 5faef6d34..7577855bf 100644
            <SessionActivityIndicator
              state={turnActivity ?? 'unread'}
 diff --git a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-index 925955c96..dbfb26ece 100644
+index 925955c96..a69b9dae0 100644
 --- a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 @@ -386,7 +386,7 @@ no Shift.
@@ -388,7 +431,7 @@ index 925955c96..dbfb26ece 100644
  ### Why project trees resolve lineage globally
  
 -The shared project tree checks parent presence against the global active and archived cache plus the merged active session list. Child expansion uses the lifecycle-ordered global graph. A child whose parent is known renders only beneath that parent, even when its own directory belongs to another project or worktree. An archived parent or intermediate never allows an active descendant to become an independent root. Project buckets contain roots only, so children do not consume root pagination or make a child-only worktree expandable. Temporary `/btw` forks and archived children remain hidden. Workflow agents (`metadata.openchamber.kind === 'workflow-agent'`) stay in the tree but get no rows, and neither does what they started (`listedChildren`): one run can start a hundred, and the run's card and Workflows panel list them. Their pending requests and activity still count for the row above, so an expanded parent's badge scope includes them (`selectBlockingBadgeSessionScopes`). The display option `showSubagentSessions` (sidebar display menu, Settings → Sessions) withholds the same way: every session an agent spawned (`parentID`, `isSubagentSession`) loses its row, and a parent left with no listed children loses the expander, while reviews and promoted btw sessions keep their rows; under a hidden subagent its whole branch goes with it, folders and Pinned included. A row's badge covers its own session and every descendant without a row of its own (`collectRowBadgeNodes`), so a hidden subagent's permission or question shows on the nearest visible parent, expanded or not, on desktop and phone alike, and a listed child still reports its own. Clicking the badge opens the session that holds a request of that kind, in tree order: the row's own session first, then its descendants without a row (`findBlockingRequestTarget` reads the same stores the badge reads). It opens that session in its own directory, which for a worker in another worktree differs from the parent's, and brings the request (`revealRequest`) or the waiting page (`revealWaitingPage`) into view, as a request toast does. While multi-select is on, the badges stay plain marks and a click on them toggles the row. When the open session has no row of its own (a hidden subagent, or a child under a collapsed row), the nearest visible row above it takes the selected look, as a folded work does (`useShowsOpenHiddenSession`); the row's own unread mark and hover prefetch still go by its own session, and the phone's drawer scrolls to that row when it opens, ahead of the worktree header above it; the header stands in only while its group is folded (`apps/mobileSidebar/mobileCurrentRow.ts`). Selection still uses each session's own directory. VS Code applies the same rule after its exact workspace filter.
-+The shared project tree checks parent presence against the global active and archived cache plus the merged active session list. Child expansion uses the lifecycle-ordered global graph. A child whose parent is known renders only beneath that parent, even when its own directory belongs to another project or worktree. An archived parent or intermediate never allows an active descendant to become an independent root. Project buckets contain roots only, so children do not consume root pagination or make a child-only worktree expandable. Temporary `/btw` forks and archived children remain hidden. Workflow agents (`metadata.openchamber.kind === 'workflow-agent'`) stay in the tree but get no rows, and neither does what they started (`listedChildren`): one run can start a hundred, and the run's card and Workflows panel list them. Their pending requests and activity still count for the row above, so an expanded parent's badge scope includes them (`selectBlockingBadgeSessionScopes`). The two session switchers build their trees the same way (`collectSwitcherChildren` in `shell/useSwitcherItems.ts` keeps every child), and take their child rows and chevron from `listedChildren`, so a run blocked only by workflow agents shows the mark and keeps no expand control. The display option `showSubagentSessions` (sidebar display menu, Settings → Sessions) withholds the same way: every session an agent spawned (`parentID`, `isSubagentSession`) loses its row, and a parent left with no listed children loses the expander, while reviews and promoted btw sessions keep their rows; under a hidden subagent its whole branch goes with it, folders and Pinned included. A row's badge covers its own session and every descendant without a row of its own (`collectRowBadgeNodes`), so a hidden subagent's permission or question shows on the nearest visible parent, expanded or not, on desktop and phone alike, and a listed child still reports its own. Clicking the badge opens the session that holds a request of that kind, in tree order: the row's own session first, then its descendants without a row (`findBlockingRequestTarget` reads the same stores the badge reads). It opens that session in its own directory, which for a worker in another worktree differs from the parent's, and brings the request (`revealRequest`) or the waiting page (`revealWaitingPage`) into view, as a request toast does. While multi-select is on, the badges stay plain marks and a click on them toggles the row. When the open session has no row of its own (a hidden subagent, or a child under a collapsed row), the nearest visible row above it takes the selected look, as a folded work does (`useShowsOpenHiddenSession`); the row's own unread mark and hover prefetch still go by its own session, and the phone's drawer scrolls to that row when it opens, ahead of the worktree header above it; the header stands in only while its group is folded (`apps/mobileSidebar/mobileCurrentRow.ts`). Selection still uses each session's own directory. VS Code applies the same rule after its exact workspace filter.
++The shared project tree checks parent presence against the global active and archived cache plus the merged active session list. Child expansion uses the lifecycle-ordered global graph. A child whose parent is known renders only beneath that parent, even when its own directory belongs to another project or worktree. An archived parent or intermediate never allows an active descendant to become an independent root. Project buckets contain roots only, so children do not consume root pagination or make a child-only worktree expandable. Temporary `/btw` forks and archived children remain hidden. Workflow agents (`metadata.openchamber.kind === 'workflow-agent'`) stay in the tree but get no rows, and neither does what they started (`listedChildren`): one run can start a hundred, and the run's card and Workflows panel list them. Their pending requests and activity still count for the row above, so an expanded parent's badge scope includes them (`selectBlockingBadgeSessionScopes`). The two session switchers build their trees the same way (`collectSwitcherChildren` in `shell/useSwitcherItems.ts` keeps every child), and take their child rows and chevron from `listedChildren`, so a run blocked only by workflow agents shows the mark and keeps no expand control. The desktop switcher's expansion to the open session (`findSwitcherItemAncestorIds`) follows the same listed children, so opening it on a session without a row expands nothing. The display option `showSubagentSessions` (sidebar display menu, Settings → Sessions) withholds the same way: every session an agent spawned (`parentID`, `isSubagentSession`) loses its row, and a parent left with no listed children loses the expander, while reviews and promoted btw sessions keep their rows; under a hidden subagent its whole branch goes with it, folders and Pinned included. A row's badge covers its own session and every descendant without a row of its own (`collectRowBadgeNodes`), so a hidden subagent's permission or question shows on the nearest visible parent, expanded or not, on desktop and phone alike, and a listed child still reports its own. Clicking the badge opens the session that holds a request of that kind, in tree order: the row's own session first, then its descendants without a row (`findBlockingRequestTarget` reads the same stores the badge reads). It opens that session in its own directory, which for a worker in another worktree differs from the parent's, and brings the request (`revealRequest`) or the waiting page (`revealWaitingPage`) into view, as a request toast does. While multi-select is on, the badges stay plain marks and a click on them toggles the row. When the open session has no row of its own (a hidden subagent, or a child under a collapsed row), the nearest visible row above it takes the selected look, as a folded work does (`useShowsOpenHiddenSession`); the row's own unread mark and hover prefetch still go by its own session, and the phone's drawer scrolls to that row when it opens, ahead of the worktree header above it; the header stands in only while its group is folded (`apps/mobileSidebar/mobileCurrentRow.ts`). Selection still uses each session's own directory. VS Code applies the same rule after its exact workspace filter.
  
  Bucket-local lineage promoted cross-project subagents to independent rows and left their parent without an expansion control. The missing-parent fallback applies only while both active and archived sources lack the parent, and clears when either parent arrives. The project-section cache tracks each project's visible ancestors and descendants, including their order and record identity, so a lineage or same-ID semantic change rebuilds the affected trees without replacing unrelated project sections.
  
@@ -401,21 +444,23 @@ index 925955c96..dbfb26ece 100644
  
  A session row's menu and the header's session menus (a tab's, the title's)
  are one component, `sessions/SessionActionsMenuItems.tsx`; each surface
-@@ -1733,6 +1733,18 @@ hover, keyboard focus, and always-visible action buttons move them left without
+@@ -1733,6 +1733,20 @@ hover, keyboard focus, and always-visible action buttons move them left without
  
  ## Decisions
  
 +### Why every row resolves a session's directory the same way
 +
-+A blocking-request badge asks which directory store owns a session, and a second resolver — the phone used to read the global session cache by id — answered that question with different fallbacks (no row session, no worktree path, no group directory). One session could then show its badge from its store on the desktop and from the additive index on the phone, which disagreed exactly after a lost settlement. `selectBlockingBadgeSessionScopes` is the only resolver: it walks the row's node, takes the session's own directory, then the node's worktree path, then the caller's group directory, and drops a session nothing can place. The row, the switcher and the phone all pass its scopes to `useSessionBlockingRequests`, so a session shows one badge everywhere; that lookup reads the cross-directory index only until the owning store's request snapshots are ready, and the store alone after, so no surface keeps a settled badge.
++A blocking-request badge asks which directory store owns a session. The phone used to answer that by reading the global session cache by id, a second resolver with different fallbacks (no row session, no worktree path, no group directory). One session could then show its badge from its store on the desktop and from the additive index on the phone, which disagreed exactly after a lost settlement. `selectBlockingBadgeSessionScopes` is the only resolver: it walks the row's node, takes the session's own directory, then the node's worktree path, then the caller's group directory, and drops a session nothing can place. The row, the switcher and the phone all pass its scopes to `useSessionBlockingRequests`, so a session shows one badge everywhere; that lookup reads the cross-directory index only until the owning store's request snapshots are ready, and the store alone after, so no surface keeps a settled badge.
 +
-+### Why a collapsed header subscribes to a serialized directory signature
++### Why a collapsed header keys its request scopes by content
 +
-+`useCollapsedSessionActivityState` counts sessions by the store that owns them, and a session's directory can arrive after the header rendered, when the global session cache learns it. A selector that returned the resolved `[id, directory]` pairs as an array would hand React a new object on every global-sessions write and re-render every collapsed header. It returns one JSON string instead: the subscription follows the resolved directories, unchanged strings compare equal, and the scopes rebuild only when a directory actually changes. JSON keeps the encoding unambiguous for a directory that contains any separator.
++`useCollapsedSessionActivityState` groups the sessions a header hides by the directory that owns them. A node's directory comes from the node itself; only a session listed solely as blocking needs the global session cache, whose directory can arrive after the header rendered. That lookup returns one JSON string over those sessions alone, so a global-sessions write costs a few map reads and an unchanged string compares equal. The row model hands the header a fresh `nodes` array on every build, so the scopes are serialized as well and rebuilt only when the string changes: a rebuild with the same sessions in the same directories keeps the store subscriptions. JSON keeps the encoding unambiguous for a directory that contains any separator.
++
++A header reads a directory store only when one already exists (`useSessionBlockingRequests` with `attach: false`): it never creates or pins one. A collapsed Projects caption covers every project's sessions, and pinning their stores would exempt each from eviction for as long as the caption stays collapsed. A directory without a store reads the cross-directory index, as an unbootstrapped store does. That fallback cannot bring back a request the store had cleared: a completed bootstrap also settles in the index what it found gone (`sync/DOCUMENTATION.md`), so an evicted store leaves nothing stale there. A session that neither its node nor the global cache can place in a directory also reads the index.
 +
 +### Why a collapsed header draws marks without counts
 +
-+A collapsed group or folder header counts every session it hides, by the store that owns it, exactly as a row does: a group in a project that was never opened still shows a seeded request, and a form the index kept after a lost settlement stops showing once its store is authoritative. A session listed only as blocking, such as a hidden subagent, may have no row and no known directory, so no store can answer for it and the cross-directory index does (`selectIndexedBlockingRequests`). The header carries no counters: elapsed time is per session and means nothing for a group holding several running turns, and a request count would need the same per-session breakdown. Its marks sit inside the Show more button, so they are the row's bare glyphs, never a chip that reads as the control to press.
++A collapsed group or folder header counts every session it hides, by the store that owns it, exactly as a row does: a group in a project that was never opened still shows a seeded request, and a form the index kept after a lost settlement stops showing once its store is authoritative. A session with no known directory, such as a hidden subagent listed only as blocking, has no store to answer for it, so the cross-directory index does (`selectIndexedBlockingRequests`). The header carries no counters: elapsed time is per session and means nothing for a group holding several running turns, and a request count would need the same per-session breakdown. Its marks sit inside the Show more button, so they are the row's bare glyphs, never a chip that reads as the control to press.
 +
  ### Why merged cleanup asks the host whether a worktree is busy
  
@@ -552,10 +597,10 @@ index dc63d68be..709f49561 100644
  const aiRename = await import('@/sync/use-session-ai-rename');
  mock.module('@/sync/use-session-ai-rename', () => ({
 diff --git a/packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.behavior.test.tsx b/packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.behavior.test.tsx
-index 0b9d27453..5cd8d1b50 100644
+index 0b9d27453..7a349c077 100644
 --- a/packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.behavior.test.tsx
 +++ b/packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.behavior.test.tsx
-@@ -1,21 +1,31 @@
+@@ -1,21 +1,32 @@
 -import { describe, expect, test } from 'bun:test';
 +import { describe, expect, spyOn, test } from 'bun:test';
  import React, { act } from 'react';
@@ -572,6 +617,7 @@ index 0b9d27453..5cd8d1b50 100644
 +  resetGlobalBlockingRequests,
 +} from '@/sync/global-blocking-requests';
 +import { SyncProvider, useDirectoryStore } from '@/sync/sync-context';
++import { useSyncRuntime } from '@/sync/sync-runtime-context';
  import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
  import { useCollapsedSessionActivityState } from './collapsedActivityState';
  import type { SessionNode } from '../types';
@@ -592,7 +638,7 @@ index 0b9d27453..5cd8d1b50 100644
      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
      time: { created: 1, updated: idle ?? 1 },
    };
-@@ -23,122 +33,192 @@ const record = (id: string, idle?: number): Session => {
+@@ -23,122 +34,234 @@ const record = (id: string, idle?: number): Session => {
    return session;
  };
  
@@ -613,6 +659,8 @@ index 0b9d27453..5cd8d1b50 100644
 +
 +type HarnessCapture = { renders: number; state: string | null };
 +type StoresRef = { current: ReturnType<typeof useDirectoryStore> | null };
++type RuntimeRef = { current: ReturnType<typeof useSyncRuntime> | null };
++type CreateStoreRef = { current: ((create: boolean) => void) | null };
 +
 +const withHarness = async (
 +  renderHarness: (capture: HarnessCapture, stores: StoresRef) => React.ReactNode,
@@ -674,25 +722,14 @@ index 0b9d27453..5cd8d1b50 100644
 -      await act(async () => replaceGlobalSessionStatusById(new Map([['unrelated', { status: { type: 'busy' }, directory: '/other' }]])));
 -      await act(async () => useGlobalSessionsStore.getState().upsertSession(record('unrelated', 2)));
 -      expect(capture.renders).toBe(initialRenders);
-+      await withHarness((capture) => <Harness capture={capture} />, async (capture) => {
-+        const initialRenders = capture.renders;
-+        await act(async () => replaceGlobalSessionStatusById(new Map([['unrelated', { status: { type: 'busy' }, directory: OTHER_DIR }]])));
-+        await act(async () => useGlobalSessionsStore.getState().upsertSession(record('unrelated', OTHER_DIR, 2)));
-+        expect(capture.renders).toBe(initialRenders);
- 
+-
 -      await act(async () => useGlobalSessionsStore.getState().upsertSession(record('relevant', 3)));
 -      expect(capture.state).toBe('unread');
 -      const unreadRenders = capture.renders;
 -      await act(async () => replaceGlobalSessionStatusById(new Map([['relevant', { status: { type: 'busy' }, directory: '/workspace' }]])));
 -      expect(capture.state).toBe('active');
 -      expect(capture.renders).toBe(unreadRenders + 1);
-+        await act(async () => useGlobalSessionsStore.getState().upsertSession(record('relevant', CURRENT_DIR, 3)));
-+        expect(capture.state).toBe('unread');
-+        const unreadRenders = capture.renders;
-+        await act(async () => replaceGlobalSessionStatusById(new Map([['relevant', { status: { type: 'busy' }, directory: CURRENT_DIR }]])));
-+        expect(capture.state).toBe('active');
-+        expect(capture.renders).toBe(unreadRenders + 1);
- 
+-
 -      // A pending request outranks a running turn, and a request elsewhere is ignored.
 -      const activeRenders = capture.renders;
 -      await act(async () => applyGlobalBlockingRequestEvents('/other', [{
@@ -714,6 +751,26 @@ index 0b9d27453..5cd8d1b50 100644
 -        { type: 'form.settled', properties: { sessionID: 'relevant', formID: 'q1' } },
 -      ]));
 -      expect(capture.state).toBe('active');
+-
+-      // An idle parent whose unlisted child waits on a background command still reports active.
+-      await act(async () => replaceGlobalSessionStatusById(new Map()));
+-      expect(capture.state).toBe('unread');
+-      await act(async () => {
+-        setSessionParentResolver((id) => (id === 'child' ? 'relevant' : undefined));
+-        applyBackgroundShellEvents('/workspace', [{
++      await withHarness((capture) => <Harness capture={capture} />, async (capture) => {
++        const initialRenders = capture.renders;
++        await act(async () => replaceGlobalSessionStatusById(new Map([['unrelated', { status: { type: 'busy' }, directory: OTHER_DIR }]])));
++        await act(async () => useGlobalSessionsStore.getState().upsertSession(record('unrelated', OTHER_DIR, 2)));
++        expect(capture.renders).toBe(initialRenders);
++
++        await act(async () => useGlobalSessionsStore.getState().upsertSession(record('relevant', CURRENT_DIR, 3)));
++        expect(capture.state).toBe('unread');
++        const unreadRenders = capture.renders;
++        await act(async () => replaceGlobalSessionStatusById(new Map([['relevant', { status: { type: 'busy' }, directory: CURRENT_DIR }]])));
++        expect(capture.state).toBe('active');
++        expect(capture.renders).toBe(unreadRenders + 1);
++
 +        // A pending request outranks a running turn, and a request elsewhere is ignored.
 +        const activeRenders = capture.renders;
 +        await act(async () => applyGlobalBlockingRequestEvents(OTHER_DIR, [{
@@ -752,13 +809,7 @@ index 0b9d27453..5cd8d1b50 100644
 +          properties: { shellID: 'sh_child', end: { kind: 'exited', status: 'exited', exit: 0 }, endedAt: 2 },
 +        }]));
 +        expect(capture.state).toBe('unread');
- 
--      // An idle parent whose unlisted child waits on a background command still reports active.
--      await act(async () => replaceGlobalSessionStatusById(new Map()));
--      expect(capture.state).toBe('unread');
--      await act(async () => {
--        setSessionParentResolver((id) => (id === 'child' ? 'relevant' : undefined));
--        applyBackgroundShellEvents('/workspace', [{
++
 +        // While a child is already busy, starting and ending its shell does not rerender the parent group.
 +        await act(async () => replaceGlobalSessionStatusById(new Map([['child', { status: { type: 'busy' }, directory: CURRENT_DIR }]])));
 +        expect(capture.state).toBe('active');
@@ -834,13 +885,51 @@ index 0b9d27453..5cd8d1b50 100644
          properties: { id: 'p-sub', sessionID: 'lane-subagent', action: 'bash', resources: [] },
        }]));
        expect(capture.state).toBe('permission');
--    } finally {
++    });
++  });
++
++  test('a collapsed header reads a project store only when one exists, and keeps none alive', async () => {
++    resetGlobalBlockingRequests();
++    const AWAY_DIR = '/away';
++    const runtime: RuntimeRef = { current: null };
++    const createStore: CreateStoreRef = { current: null };
++    const RowThatCreatesStore: React.FC = () => {
++      useSyncRuntime().childStores.ensureChild(AWAY_DIR, { bootstrap: false });
++      return null;
++    };
++    const Harness: React.FC<{ capture: HarnessCapture }> = ({ capture }) => {
++      runtime.current = useSyncRuntime();
++      const [create, setCreate] = React.useState(false);
++      createStore.current = setCreate;
++      const nodes = React.useMemo(() => [node('away', AWAY_DIR)], []);
++      capture.state = useCollapsedSessionActivityState({ nodes });
++      return create ? <RowThatCreatesStore /> : null;
++    };
++    const consoleError = spyOn(console, 'error');
++    try {
++      await withHarness((capture) => <Harness capture={capture} />, async (capture) => {
++        await act(async () => applyGlobalBlockingRequestEvents(AWAY_DIR, [{
++          type: 'permission.asked',
++          properties: { id: 'p-away', sessionID: 'away', action: 'bash', resources: [] },
++        }]));
++        expect(capture.state).toBe('permission');
++        expect(runtime.current!.childStores.getChild(AWAY_DIR)).toBeUndefined();
++        expect(runtime.current!.childStores.pinned(AWAY_DIR)).toBe(false);
++
++        // A row that creates the store while it renders must not update the header during that render.
++        await act(async () => createStore.current!(true));
++        expect(runtime.current!.childStores.getChild(AWAY_DIR)).toBeDefined();
++        expect(runtime.current!.childStores.pinned(AWAY_DIR)).toBe(false);
++        expect(capture.state).toBe('permission');
++        expect(consoleError.mock.calls.some((call) => String(call[0]).includes('Cannot update a component'))).toBe(false);
++      });
+     } finally {
 -      await act(async () => root.unmount());
 -      resetGlobalBlockingRequests();
 -      dom.restore();
--    }
-+    });
-+  });
++      consoleError.mockRestore();
+     }
+   });
 +
 +  test('a bootstrapped directory drops a form the index kept after a lost settlement', async () => {
 +    resetGlobalBlockingRequests();
@@ -870,7 +959,7 @@ index 0b9d27453..5cd8d1b50 100644
 +      }));
 +      expect(capture.state).toBe('form');
 +    });
-   });
++  });
  });
 diff --git a/packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.tsx b/packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.tsx
 index f9a4882ae..8d581fee5 100644
@@ -917,10 +1006,10 @@ index f9a4882ae..8d581fee5 100644
    }
    return <SessionActivityIndicator state={state === 'active' ? 'running' : 'unread'} className={className} tooltip />;
 diff --git a/packages/ui/src/components/session/sidebar/sessions/collapsedActivityState.ts b/packages/ui/src/components/session/sidebar/sessions/collapsedActivityState.ts
-index 231ed038c..952be8156 100644
+index 231ed038c..6cdb41b0d 100644
 --- a/packages/ui/src/components/session/sidebar/sessions/collapsedActivityState.ts
 +++ b/packages/ui/src/components/session/sidebar/sessions/collapsedActivityState.ts
-@@ -1,14 +1,16 @@
+@@ -1,17 +1,26 @@
  import React from 'react';
  import type { SessionNode } from '../types';
  import { anySessionOrDescendantIn, useGlobalSessionStatusStore } from '@/sync/global-session-status';
@@ -939,23 +1028,31 @@ index 231ed038c..952be8156 100644
  
  export type CollapsedActivityState = 'permission' | 'form' | 'active' | 'unread' | null;
  
-@@ -85,6 +87,15 @@ export const useCollapsedSessionActivityState = ({
++type BlockingScopes = {
++  scopes: { directory: string; sessionIDs: string[] }[];
++  unplacedSessionIDs: string[];
++};
++
++const NO_BLOCKING_SCOPES: BlockingScopes = { scopes: [], unplacedSessionIDs: [] };
++
+ const mergeCollapsedActivityStates = (
+   current: CollapsedActivityState,
+   next: CollapsedActivityState,
+@@ -85,6 +94,13 @@ export const useCollapsedSessionActivityState = ({
      () => (blockingSessionIds && blockingSessionIds.length > 0 ? new Set([...ids.active, ...blockingSessionIds]) : ids.active),
      [blockingSessionIds, ids.active],
    );
 +  const blockingDirectorySignature = useGlobalSessionsStore(React.useCallback((state) => {
-+    if (!enabled || blockingIds.size === 0) return '';
-+    const entries: [string, string][] = [];
-+    for (const sessionId of blockingIds) {
++    if (!enabled || !blockingSessionIds || blockingSessionIds.length === 0) return '';
++    return JSON.stringify(blockingSessionIds.map((sessionId) => {
 +      const session = state.entityById.get(sessionId);
-+      entries.push([sessionId, session ? resolveGlobalSessionDirectory(session) ?? '' : '']);
-+    }
-+    return JSON.stringify(entries);
-+  }, [blockingIds, enabled]));
++      return [sessionId, session ? resolveGlobalSessionDirectory(session) ?? '' : ''];
++    }));
++  }, [blockingSessionIds, enabled]));
    const active = useGlobalSessionStatusStore(React.useCallback((state): CollapsedActivityState => (
      enabled && anySessionOrDescendantIn(ids.active, state.activeSessionIds) ? 'active' : null
    ), [enabled, ids.active]));
-@@ -110,16 +121,42 @@ export const useCollapsedSessionActivityState = ({
+@@ -110,16 +126,44 @@ export const useCollapsedSessionActivityState = ({
      }
      return null;
    }, [enabled, ids.unread]));
@@ -967,34 +1064,36 @@ index 231ed038c..952be8156 100644
 -      if (!pending) continue;
 -      if (pending.permissions.length > 0) return 'permission';
 -      if (pending.forms.length > 0 || pending.pages.length > 0) result = 'form';
-+  const scopes = React.useMemo(() => {
-+    if (!enabled || blockingDirectorySignature === '') return { scopes: [], unplacedSessionIDs: [] };
++  const scopesKey = React.useMemo(() => {
++    if (!enabled) return '';
 +    const sessionIDsByDirectory = new Map<string, string[]>();
++    const placed = new Set<string>();
 +    const add = (directory: string, sessionID: string) => {
 +      const sessionIDs = sessionIDsByDirectory.get(directory) ?? [];
 +      sessionIDs.push(sessionID);
 +      sessionIDsByDirectory.set(directory, sessionIDs);
++      placed.add(sessionID);
 +    };
 +    for (const node of nodes) {
 +      for (const scope of selectBlockingBadgeSessionScopes(node, false, null)) {
 +        for (const sessionID of scope.sessionIDs) add(scope.directory, sessionID);
 +      }
 +    }
-+    const unplacedSessionIDs: string[] = [];
-+    for (const sessionID of blockingSessionIds ?? []) {
-+      const session = useGlobalSessionsStore.getState().entityById.get(sessionID);
-+      const directory = session ? resolveGlobalSessionDirectory(session) : null;
-+      if (directory) add(directory, sessionID);
-+      else unplacedSessionIDs.push(sessionID);
++    const directories: [string, string][] = blockingDirectorySignature ? JSON.parse(blockingDirectorySignature) : [];
++    for (const [sessionID, directory] of directories) {
++      if (directory && !placed.has(sessionID)) add(directory, sessionID);
      }
 -    return result;
 -  }, [enabled, blockingIds]));
-+    return {
++    return JSON.stringify({
 +      scopes: [...sessionIDsByDirectory].map(([directory, sessionIDs]) => ({ directory, sessionIDs })),
-+      unplacedSessionIDs,
-+    };
-+  }, [blockingDirectorySignature, blockingSessionIds, enabled, nodes]);
-+  const scopedRequests = useSessionBlockingRequests(scopes.scopes);
++      unplacedSessionIDs: [...blockingIds].filter((sessionID) => !placed.has(sessionID)),
++    });
++  }, [blockingDirectorySignature, blockingIds, enabled, nodes]);
++  const scopes = React.useMemo((): BlockingScopes => (
++    scopesKey ? JSON.parse(scopesKey) : NO_BLOCKING_SCOPES
++  ), [scopesKey]);
++  const scopedRequests = useSessionBlockingRequests(scopes.scopes, { attach: false });
 +  const unplacedRequests = useGlobalBlockingRequestsStore(React.useCallback(
 +    (state) => selectIndexedBlockingRequests(state.bySession, scopes.unplacedSessionIDs),
 +    [scopes.unplacedSessionIDs],
@@ -1081,7 +1180,7 @@ index 51d165db7..c64724056 100644
      return (
        <RowMarkTooltip key={kind} label={label}>
 diff --git a/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.test.ts b/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.test.ts
-index ea7227a8a..bc12f109d 100644
+index ea7227a8a..dca23b098 100644
 --- a/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.test.ts
 +++ b/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.test.ts
 @@ -2,10 +2,14 @@ import { describe, expect, test } from 'bun:test';
@@ -1099,7 +1198,7 @@ index ea7227a8a..bc12f109d 100644
  
  const session = (id: string, options: { parentID?: string; archived?: boolean; projectId?: string } = {}): Session => ({
    id,
-@@ -42,3 +46,45 @@ describe('session switcher initial selection', () => {
+@@ -42,3 +46,48 @@ describe('session switcher initial selection', () => {
      expect(selectParents([...roots, session('archived-child', { archived: true, parentID: 'root-7' })], 'archived-child').map((item) => item.id)).toEqual(roots.slice(0, 7).map((item) => item.id));
    });
  });
@@ -1112,7 +1211,7 @@ index ea7227a8a..bc12f109d 100644
 +    metadata: { openchamber: { kind: 'workflow-agent' } },
 +  } as Session);
 +
-+  test('a run blocked by a workflow agent keeps the child for its badge, with no row and no chevron of its own', () => {
++  test('a run blocked by a workflow agent keeps the child for its badge, with no row, no chevron and no expansion of its own', () => {
 +    const root = session('root');
 +    const children = collectSwitcherChildren([root, workflowAgent('agent', 'root'), session('child', { parentID: 'root' })], () => true, byId);
 +    const node = buildSwitcherNode(root, children);
@@ -1124,6 +1223,9 @@ index ea7227a8a..bc12f109d 100644
 +    expect(selectBlockingBadgeSessionScopes(node, false, '/project-a')).toEqual([
 +      { directory: '/project-a', sessionIDs: ['root', 'agent', 'child'] },
 +    ]);
++    const items: SwitcherItem[] = [{ node, projectId: null, groupDirectory: '/project-a', secondaryMeta: null }];
++    expect(findSwitcherItemAncestorIds(items, 'child')).toEqual(['root']);
++    expect(findSwitcherItemAncestorIds(items, 'agent')).toBeNull();
 +  });
 +
 +  test('an agent-only run keeps no child row, so the row has no chevron', () => {
@@ -1146,10 +1248,10 @@ index ea7227a8a..bc12f109d 100644
 +  });
 +});
 diff --git a/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.ts b/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.ts
-index c18279c1f..acaedb998 100644
+index c18279c1f..268f7e0ab 100644
 --- a/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.ts
 +++ b/packages/ui/src/components/session/sidebar/shell/useSwitcherItems.ts
-@@ -3,7 +3,6 @@ import type { Session } from '@/lib/opencode/model';
+@@ -3,11 +3,11 @@ import type { Session } from '@/lib/opencode/model';
  
  import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
  import { isBtwSession } from '@/lib/sessionBtwMetadata';
@@ -1157,7 +1259,29 @@ index c18279c1f..acaedb998 100644
  import { useProjectsStore } from '@/stores/useProjectsStore';
  import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
  import { useGitAllBranches } from '@/stores/useGitStore';
-@@ -108,6 +107,37 @@ export const selectSwitcherParents = (
+ import type { SessionNode } from '../types';
++import { listedChildren } from '../listedChildren';
+ import { isPathWithinProject, normalizePath } from '../utils';
+ import { buildWorktreeByPathIndex, findPrefixWorktreeEntry } from '../worktreeIndex';
+ import { compareSessionsByLifecycleOrder, useSessionOrderingStore } from '@/sync/session-ordering';
+@@ -47,10 +47,14 @@ const formatProjectLabel = (project: { label?: string | null; path: string } | n
+   return segments[segments.length - 1] ?? null;
+ };
+ 
+-export const findSwitcherItemAncestorIds = (items: SwitcherItem[], sessionId: string): string[] | null => {
++export const findSwitcherItemAncestorIds = (
++  items: SwitcherItem[],
++  sessionId: string,
++  showSubagentSessions = true,
++): string[] | null => {
+   const visit = (node: SessionNode, ancestors: string[]): string[] | null => {
+     if (node.session.id === sessionId) return ancestors;
+-    for (const child of node.children) {
++    for (const child of listedChildren(node, showSubagentSessions)) {
+       const result = visit(child, [...ancestors, node.session.id]);
+       if (result) return result;
+     }
+@@ -108,6 +112,37 @@ export const selectSwitcherParents = (
    return parents.slice(0, maxParents);
  };
  
@@ -1195,7 +1319,7 @@ index c18279c1f..acaedb998 100644
  export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions = {}): SwitcherItem[] => {
    const { scopeProjectId = null, currentSessionId = null, maxParents = MAX_PARENT_SESSIONS, ignorePins = false } = options;
    const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
-@@ -149,23 +179,16 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
+@@ -149,23 +184,16 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
    const items = React.useMemo<SwitcherItem[]>(() => {
      if (!enabled) return [];
  
@@ -1229,7 +1353,7 @@ index c18279c1f..acaedb998 100644
  
      const parents = selectSwitcherParents(
        activeSessions,
-@@ -179,15 +202,6 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
+@@ -179,15 +207,6 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
          || !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, availableWorktreesByProject),
      );
  
@@ -1245,7 +1369,7 @@ index c18279c1f..acaedb998 100644
      return parents.map((session) => {
        const directory = resolveGlobalSessionDirectory(session);
        const matchedProject = findProjectForDirectory(directory);
-@@ -196,7 +210,7 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
+@@ -196,7 +215,7 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
        const liveBranch = directory ? branchesByDirectory.get(directory) : undefined;
        const branchLabel = liveBranch ?? worktreeHit?.meta.branch?.trim() ?? null;
        return {
@@ -1334,18 +1458,120 @@ index 36112e968..54218c89d 100644
  
  let win: Window;
 diff --git a/packages/ui/src/sync/DOCUMENTATION.md b/packages/ui/src/sync/DOCUMENTATION.md
-index 3f134f97a..9511d8d53 100644
+index 3f134f97a..9ec086c5f 100644
 --- a/packages/ui/src/sync/DOCUMENTATION.md
 +++ b/packages/ui/src/sync/DOCUMENTATION.md
-@@ -1201,6 +1201,8 @@ Directories that are not bootstrapped get their initial activity from the host i
+@@ -1199,7 +1199,9 @@ Per-directory snapshots only cover directories with a store, and on mobile that
  
- Pending permissions and forms get the same treatment in `global-blocking-requests.ts`: the dispatcher feeds it `permission.asked`/`permission.replied`, `form.created`/`form.settled`, and `session.deleted` for every directory, and the host seed adds the `pending` map the server keeps from its own stream (`getPendingBlockingRequestsSnapshot` in `session-runtime.js`; dropped on reply, deletion, and OpenCode restart, so it carries no age cutoff). The index keeps only the fields its consumers render (`id`/`sessionID`/`action`/`resources`/`save` for a permission, `id`/`sessionID`/`title` for a form), which is also everything the host can carry. It is additive from the seed and a host snapshot never clears it by absence. A directory's own successful pending read does: `settleAbsentBlockingRequests` drops the requests the index held for that directory before the read and the answer lacks, per kind, for the sessions the read covered, and a later host snapshot cannot add them back, since the host may have missed the settlement or been read before it; a failed read drops nothing. A reconnect makes that read for every directory the index holds a request for, creating the store without a bootstrap when no row has. Directory stores stay the source for open directories; desktop and phone row badges also count the index's permissions and forms while that directory's store has not completed a bootstrap, because such a store learns only of live ones. Once the bootstrap completes, the store alone answers for the sessions it listed at that moment (`requestCoverage`), since its reply and reconnect paths clear requests the index can keep after a lost `permission.replied` or `form.settled`; a status change notifies form subscribers so rows switch source. A session that bootstrap did not list (created during a stream gap) reads the index too, also after it joins the list, because joining reads no requests; so a request the seed brings for it shows without opening its project. The index serves the tray's approval list and any surface without a mounted row. The mobile shell has no global poller, so its sessions sheet runs the seed after the list load it does each time it opens, and again when the stream reconnects while the list is shown (the iPad's sidebar, or a drawer left open in the background), since the events of the gap are lost; without it, phone rows miss every request already waiting at startup in a directory whose store has not loaded. A page an agent shows that waits for the user's answer (`render.page` with `awaitAnswer`) is a third kind, `pages` (`id` is the tool call id, plus `sessionID`/`title`). OpenCode never hears of that wait, so no directory store holds it: the server announces both ends as `openchamber:page-waiting` and `openchamber:page-settled` (`applyWaitingPageEvent`, placed by the session's directory when the server does not name one) and lists it in the seed's `pages`. Every surface counts it as a form: collapsed and expanded rows, mobile rows, run overviews and the tray, which only opens the session for either. Pages stay apart from `forms` so the form dock never tries to answer one. While one waits, the composer sends a message at once instead of queueing it, because the turn cannot end until the wait does; the message reaches the agent's plugin, which ends the wait.
+ Directories that are not bootstrapped get their initial activity from the host instead: `host-session-status-seed.ts` fetches `/api/sessions/status`, the cross-project map the OpenChamber host keeps from its single upstream event stream, after each global session load. One request, no OpenCode instance creation. The seed is additive only. It adds busy entries (retry collapses to busy; the next live event restores details) for sessions the client has not observed itself, resolves each session's directory from the global session cache, skips entries the host last updated more than 30 minutes ago, and never clears anything: the host payload carries no directory, so absence proves nothing. A live event that arrived first wins. In VS Code the webview shim answers the same route from the extension host's activity watcher, whose phases collapse busy and retry and settle themselves, so every entry it reports is current. The host also reads OpenCode's running list each time its event stream connects and marks those sessions busy, so a turn that started before the host (an external OpenCode, or a host restarted mid-turn) is seeded too. The same read settles host sessions the map held busy that the list leaves out: their idle fell into the host's own stream gap, and without it every client started within the seed's age limit showed them running, a reopened phone included. Sessions of isolated spaces are left alone there, since the host's list never names them. The seed also applies the host's turn starts (`buildHostTurnStarts`): a busy entry's start is its running turn's; an idle entry's is its last turn's and is applied only to a session this device does not see running itself, which is a parent whose subagent or background command keeps that turn open here.
  
-+`selectIndexedBlockingRequests` reduces the index to whether a permission or a form waits for any of a set of sessions (`BlockingRequestKinds`); pages count as forms, since they block the agent the same way and have no store bucket of their own. It is the one scan of the index for a session no directory store can speak for (a hidden subagent listed only as blocking) and for a surface that never mounts a row. It returns one of four shared objects, so a selector built on it keeps its identity while the answer stands, and rows do not re-render on every index write.
+-Pending permissions and forms get the same treatment in `global-blocking-requests.ts`: the dispatcher feeds it `permission.asked`/`permission.replied`, `form.created`/`form.settled`, and `session.deleted` for every directory, and the host seed adds the `pending` map the server keeps from its own stream (`getPendingBlockingRequestsSnapshot` in `session-runtime.js`; dropped on reply, deletion, and OpenCode restart, so it carries no age cutoff). The index keeps only the fields its consumers render (`id`/`sessionID`/`action`/`resources`/`save` for a permission, `id`/`sessionID`/`title` for a form), which is also everything the host can carry. It is additive from the seed and a host snapshot never clears it by absence. A directory's own successful pending read does: `settleAbsentBlockingRequests` drops the requests the index held for that directory before the read and the answer lacks, per kind, for the sessions the read covered, and a later host snapshot cannot add them back, since the host may have missed the settlement or been read before it; a failed read drops nothing. A reconnect makes that read for every directory the index holds a request for, creating the store without a bootstrap when no row has. Directory stores stay the source for open directories; desktop and phone row badges also count the index's permissions and forms while that directory's store has not completed a bootstrap, because such a store learns only of live ones. Once the bootstrap completes, the store alone answers for the sessions it listed at that moment (`requestCoverage`), since its reply and reconnect paths clear requests the index can keep after a lost `permission.replied` or `form.settled`; a status change notifies form subscribers so rows switch source. A session that bootstrap did not list (created during a stream gap) reads the index too, also after it joins the list, because joining reads no requests; so a request the seed brings for it shows without opening its project. The index serves the tray's approval list and any surface without a mounted row. The mobile shell has no global poller, so its sessions sheet runs the seed after the list load it does each time it opens, and again when the stream reconnects while the list is shown (the iPad's sidebar, or a drawer left open in the background), since the events of the gap are lost; without it, phone rows miss every request already waiting at startup in a directory whose store has not loaded. A page an agent shows that waits for the user's answer (`render.page` with `awaitAnswer`) is a third kind, `pages` (`id` is the tool call id, plus `sessionID`/`title`). OpenCode never hears of that wait, so no directory store holds it: the server announces both ends as `openchamber:page-waiting` and `openchamber:page-settled` (`applyWaitingPageEvent`, placed by the session's directory when the server does not name one) and lists it in the seed's `pages`. Every surface counts it as a form: collapsed and expanded rows, mobile rows, run overviews and the tray, which only opens the session for either. Pages stay apart from `forms` so the form dock never tries to answer one. While one waits, the composer sends a message at once instead of queueing it, because the turn cannot end until the wait does; the message reaches the agent's plugin, which ends the wait.
++Pending permissions and forms get the same treatment in `global-blocking-requests.ts`: the dispatcher feeds it `permission.asked`/`permission.replied`, `form.created`/`form.settled`, and `session.deleted` for every directory, and the host seed adds the `pending` map the server keeps from its own stream (`getPendingBlockingRequestsSnapshot` in `session-runtime.js`; dropped on reply, deletion, and OpenCode restart, so it carries no age cutoff). The index keeps only the fields its consumers render (`id`/`sessionID`/`action`/`resources`/`save` for a permission, `id`/`sessionID`/`title` for a form), which is also everything the host can carry. It is additive from the seed and a host snapshot never clears it by absence. A directory's own successful pending read does: `settleAbsentBlockingRequests` drops the requests the index held for that directory before the read and the answer lacks, per kind, for the sessions the read covered, and a later host snapshot cannot add them back, since the host may have missed the settlement or been read before it; a failed read drops nothing. A directory bootstrap that completes does the same for the sessions it listed (`requestCoverage`), so a store evicted after it leaves no settled request behind for the surfaces that fall back to the index. A reconnect makes that read for every directory the index holds a request for, creating the store without a bootstrap when no row has. Directory stores stay the source for open directories; desktop and phone row badges also count the index's permissions and forms while that directory's store has not completed a bootstrap, because such a store learns only of live ones. Once the bootstrap completes, the store alone answers for the sessions it listed at that moment (`requestCoverage`), since its reply and reconnect paths clear requests the index can keep after a lost `permission.replied` or `form.settled`; a status change notifies form subscribers so rows switch source. A session that bootstrap did not list (created during a stream gap) reads the index too, also after it joins the list, because joining reads no requests; so a request the seed brings for it shows without opening its project. The index serves the tray's approval list and any surface without a mounted row. The mobile shell has no global poller, so its sessions sheet runs the seed after the list load it does each time it opens, and again when the stream reconnects while the list is shown (the iPad's sidebar, or a drawer left open in the background), since the events of the gap are lost; without it, phone rows miss every request already waiting at startup in a directory whose store has not loaded. The phone's session switcher runs the same seed after its own list load each time it opens, because it can be opened before the sheet ever was and its rows carry the same marks. A page an agent shows that waits for the user's answer (`render.page` with `awaitAnswer`) is a third kind, `pages` (`id` is the tool call id, plus `sessionID`/`title`). OpenCode never hears of that wait, so no directory store holds it: the server announces both ends as `openchamber:page-waiting` and `openchamber:page-settled` (`applyWaitingPageEvent`, placed by the session's directory when the server does not name one) and lists it in the seed's `pages`. Every surface counts it as a form: collapsed and expanded rows, mobile rows, run overviews and the tray, which only opens the session for either. Pages stay apart from `forms` so the form dock never tries to answer one. While one waits, the composer sends a message at once instead of queueing it, because the turn cannot end until the wait does; the message reaches the agent's plugin, which ends the wait.
 +
++`useSessionBlockingRequests` creates and pins the store of each directory it covers, so a mounted row keeps its project's store from eviction. With `attach: false` it reads only stores that already exist, follows the registry to pick up one created or disposed later, and pins nothing; a collapsed header uses it, because it can cover every project at once. `selectIndexedBlockingRequests` reduces the index to whether a permission or a form waits for any of a set of sessions (`BlockingRequestKinds`); pages count as forms, since they block the agent the same way and have no store bucket of their own. It is the one scan of the index for a session no directory store can speak for (a hidden subagent listed only as blocking) and for a surface that never mounts a row. It returns one of four shared objects, so a selector built on it keeps its identity while the answer stands, and rows do not re-render on every index write.
+ 
  ### Why page snapshots replace waits while form and permission seeds stay additive
  
- The host owns waiting pages directly, so its complete `pending` map is authoritative for its own page waits. `readHostBlockingRequestsSnapshot` clears pages omitted from that map and overlays page events received during the read, including a settlement whose ask never reached this client. Otherwise a delayed snapshot can resurrect an answered page, and a lost settlement leaves a question badge indefinitely. Observers live only for the read and runtime reset invalidates them. Unchanged entries keep their references. Failed reads and hosts that omit `pending` clear nothing; isolated-space page waits belong to their own server and are left untouched. Forms and permissions remain additive because their host map only forwards OpenCode events and can itself miss a settlement.
+@@ -1938,7 +1940,9 @@ store mid-render. `subscribeAll` and `subscribeAllSelected` feed
+ report a setState in another component (`VisibleSessionProjects`) during a
+ row's render. Their registry callback attaches the new store's subscription at
+ once, so no store update is missed, and defers only the reader's notification
+-by one coalesced microtask. Plain `subscribeRegistry` stays synchronous:
++by one coalesced microtask. `useSessionBlockingRequests` with `attach: false` defers its
++registry notification the same way and rebuilds its own store subscriptions
++after the re-render the notification causes. Plain `subscribeRegistry` stays synchronous:
+ `SessionCacheRetention` must have attached a store before the loader's
+ `admitPrefetch` that follows `ensureChild`.
+ 
+diff --git a/packages/ui/src/sync/bootstrap.test.ts b/packages/ui/src/sync/bootstrap.test.ts
+index 10a7830ff..e40acaeb7 100644
+--- a/packages/ui/src/sync/bootstrap.test.ts
++++ b/packages/ui/src/sync/bootstrap.test.ts
+@@ -6,6 +6,7 @@ import { bootstrapDirectory } from "./bootstrap"
+ import { INITIAL_STATE, type State } from "./types"
+ import { getBackgroundNetworkState, runBackgroundNetworkTask } from "../lib/background-network"
+ import { resetRecoverableQuestions, useRecoverableQuestionsStore } from "./recoverable-questions"
++import { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
+ 
+ const deferred = <T>() => {
+   let resolve!: (value: T) => void
+@@ -29,6 +30,7 @@ const spies = [location, config, statuses, vcs, forms, permissions]
+ 
+ beforeEach(() => {
+   resetRecoverableQuestions()
++  resetGlobalBlockingRequests()
+   for (const spy of [...spies, commands, mcp, shells]) spy.mockReset()
+   shells.mockImplementation(async (directory) => ({ directory, shells: [] }))
+   location.mockImplementation(async (directory) => ({
+@@ -290,4 +292,35 @@ describe("bootstrapDirectory", () => {
+     expect(await bootstrap.environment).toBe("complete")
+     expect(input.store.getState().form.session).toEqual([updated, added])
+   })
++
++  test("a completed bootstrap settles the index requests it found gone, for the sessions it listed", async () => {
++    const asked = (sessionID: string, id: string): FormRequest => ({ ...form(id), sessionID })
++    applyGlobalBlockingRequestEvents("/repo", [
++      { type: "form.created", properties: { form: asked("listed", "lost-settlement") } },
++      { type: "form.created", properties: { form: asked("unlisted", "kept") } },
++      { type: "permission.asked", properties: { id: "lost-reply", sessionID: "listed", action: "bash", resources: ["*"], save: ["deny"] } },
++    ])
++    const input = inputFor({ session: [sessionRecord("listed")] })
++    forms.mockImplementation(async () => {
++      applyGlobalBlockingRequestEvents("/repo", [{ type: "form.created", properties: { form: asked("listed", "asked-during-read") } }])
++      return []
++    })
++    const bootstrap = bootstrapDirectory(input)
++    await bootstrap.sessions
++    expect(await bootstrap.environment).toBe("complete")
++    const indexed = useGlobalBlockingRequestsStore.getState().bySession
++    expect(indexed.get("listed")?.forms.map(({ id }) => id)).toEqual(["asked-during-read"])
++    expect(indexed.get("listed")?.permissions).toEqual([])
++    expect(indexed.get("unlisted")?.forms.map(({ id }) => id)).toEqual(["kept"])
++  })
++
++  test("a failed bootstrap leaves the index as it was", async () => {
++    applyGlobalBlockingRequestEvents("/repo", [{ type: "form.created", properties: { form: form("pending") } }])
++    config.mockRejectedValue(Object.assign(new Error("invalid config"), { status: 400 }))
++    const input = inputFor({ session: [sessionRecord("session")] })
++    const bootstrap = bootstrapDirectory(input)
++    await bootstrap.sessions
++    expect(await bootstrap.environment).toBe("failed")
++    expect(useGlobalBlockingRequestsStore.getState().bySession.get("session")?.forms.map(({ id }) => id)).toEqual(["pending"])
++  })
+ })
+diff --git a/packages/ui/src/sync/bootstrap.ts b/packages/ui/src/sync/bootstrap.ts
+index c24a588f9..6a524c57a 100644
+--- a/packages/ui/src/sync/bootstrap.ts
++++ b/packages/ui/src/sync/bootstrap.ts
+@@ -15,6 +15,7 @@ import {
+   type DirectoryRecoverySource,
+ } from "./directory-recovery-snapshots"
+ import { noteQuestionFormSnapshot } from "./recoverable-questions"
++import { settleAbsentBlockingRequests, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
+ 
+ const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+ 
+@@ -115,6 +116,7 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
+     return true
+   }
+   const state = store.getState()
++  const indexedBefore = useGlobalBlockingRequestsStore.getState().bySession
+ 
+   const seededProject = projectID(directory, g.projects)
+   if (seededProject) commit({ project: seededProject })
+@@ -173,6 +175,11 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
+     console.error(`[bootstrap] environment initialization failed for ${directory}`, errors[0].reason)
+     return "failed"
+   }
+-  commit({ status: "complete", requestCoverage: new Set(store.getState().session.map((session) => session.id)) })
++  const { session, form, permission } = store.getState()
++  const requestCoverage = new Set(session.map((record) => record.id))
++  if (commit({ status: "complete", requestCoverage })) {
++    settleAbsentBlockingRequests(directory, "forms", [...requestCoverage], indexedBefore, form)
++    settleAbsentBlockingRequests(directory, "permissions", [...requestCoverage], indexedBefore, permission)
++  }
+   return "complete"
+ }
 diff --git a/packages/ui/src/sync/global-blocking-requests.ts b/packages/ui/src/sync/global-blocking-requests.ts
 index 396c092d7..57b515b3a 100644
 --- a/packages/ui/src/sync/global-blocking-requests.ts
@@ -1380,3 +1606,103 @@ index 396c092d7..57b515b3a 100644
  const EMPTY: readonly never[] = [];
  type WaitingPageEvent = Extract<SyncEvent, { type: 'openchamber.page-waiting' | 'openchamber.page-settled' | 'session.deleted' }>;
  const settledByRead = new Set<string>();
+diff --git a/packages/ui/src/sync/session-request-hooks.ts b/packages/ui/src/sync/session-request-hooks.ts
+index 45c0b10bb..1006edd8f 100644
+--- a/packages/ui/src/sync/session-request-hooks.ts
++++ b/packages/ui/src/sync/session-request-hooks.ts
+@@ -1,7 +1,7 @@
+ import React, { useRef, useCallback } from "react"
+-import { useStore } from "zustand"
++import { useStore, type StoreApi } from "zustand"
+ import type { FormRequest, PermissionRequest, Session } from "@/lib/opencode/model"
+-import { subscribeDirectoryPermission, subscribeDirectoryPermissions, subscribeDirectoryForms } from "./child-store"
++import { subscribeDirectoryPermission, subscribeDirectoryPermissions, subscribeDirectoryForms, type ChildStoreManager, type DirectoryStore } from "./child-store"
+ import { deriveRecoveredQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
+ import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
+ import { useGlobalBlockingRequestsStore, type PendingBlockingRequests } from "./global-blocking-requests"
+@@ -121,27 +121,67 @@ export const openBlockingRequestTarget = (
+   revealRequest(target.reveal.requestID)
+ }
+ 
++const NO_STORES: readonly (StoreApi<DirectoryStore> | undefined)[] = []
++const subscribeNothing = () => () => undefined
++
++const subscribeRegistryAfterRender = (childStores: ChildStoreManager, notify: () => void): (() => void) => {
++  let queued = false
++  let active = true
++  const unsubscribe = childStores.subscribeRegistry(() => {
++    if (queued) return
++    queued = true
++    queueMicrotask(() => {
++      queued = false
++      if (active) notify()
++    })
++  })
++  return () => {
++    active = false
++    unsubscribe()
++  }
++}
++
+ export function useSessionBlockingRequests(
+   scopes: readonly { directory: string; sessionIDs: readonly string[] }[],
++  { attach = true }: { attach?: boolean } = {},
+ ): SessionBlockingRequests {
+   const { childStores } = useSyncRuntime()
+-  const scopedStores = React.useMemo(() => scopes.map((scope) => ({
++  const attachedStores = React.useMemo(
++    () => (attach ? scopes.map((scope) => childStores.ensureChild(scope.directory, { bootstrap: false })) : NO_STORES),
++    [attach, childStores, scopes],
++  )
++  const loadedStoresRef = useRef(NO_STORES)
++  const readLoadedStores = React.useCallback(() => {
++    if (attach) return NO_STORES
++    const next = scopes.map((scope) => childStores.getChild(scope.directory))
++    const previous = loadedStoresRef.current
++    if (previous.length === next.length && previous.every((store, index) => store === next[index])) return previous
++    loadedStoresRef.current = next
++    return next
++  }, [attach, childStores, scopes])
++  const subscribeRegistry = React.useCallback(
++    (notify: () => void) => (attach ? subscribeNothing() : subscribeRegistryAfterRender(childStores, notify)),
++    [attach, childStores],
++  )
++  const loadedStores = React.useSyncExternalStore(subscribeRegistry, readLoadedStores, readLoadedStores)
++  const scopedStores = React.useMemo(() => scopes.map((scope, index) => ({
+     sessionIDs: scope.sessionIDs,
+-    store: childStores.ensureChild(scope.directory, { bootstrap: false }),
+-  })), [childStores, scopes])
++    store: attach ? attachedStores[index] : loadedStores[index],
++  })), [attach, attachedStores, loadedStores, scopes])
+   React.useEffect(() => {
++    if (!attach) return
+     for (const scope of scopes) childStores.pin(scope.directory)
+     return () => {
+       for (const scope of scopes) childStores.unpin(scope.directory)
+     }
+-  }, [childStores, scopes])
++  }, [attach, childStores, scopes])
+   const snapshotRef = useRef(NO_SESSION_BLOCKING_REQUESTS)
+   const getSnapshot = React.useCallback(() => {
+     let hasPermission = false
+     let hasForm = false
+     const indexed = useGlobalBlockingRequestsStore.getState().bySession
+     for (const { sessionIDs, store } of scopedStores) {
+-      const state = store.getState()
++      const state = store?.getState()
+       for (const sessionID of sessionIDs) {
+         const pending = indexed.get(sessionID)
+         hasPermission ||= Boolean(firstPendingPermission(state, pending, sessionID))
+@@ -158,10 +198,10 @@ export function useSessionBlockingRequests(
+   }, [scopedStores])
+   const subscribe = React.useCallback((notify: () => void) => {
+     const unsubscribers = [
+-      ...scopedStores.flatMap(({ sessionIDs, store }) => [
++      ...scopedStores.flatMap(({ sessionIDs, store }) => (store ? [
+         subscribeDirectoryPermissions(store, sessionIDs, notify),
+         subscribeDirectoryForms(store, sessionIDs, notify),
+-      ]),
++      ] : [])),
+       useGlobalBlockingRequestsStore.subscribe(notify),
+     ]
+     return () => {
