@@ -1,5 +1,26 @@
+diff --git a/packages/ui/src/components/chat/DOCUMENTATION.md b/packages/ui/src/components/chat/DOCUMENTATION.md
+index 8bc1f076b..7a4397742 100644
+--- a/packages/ui/src/components/chat/DOCUMENTATION.md
++++ b/packages/ui/src/components/chat/DOCUMENTATION.md
+@@ -185,7 +185,15 @@ OpenCode access.
+   native activation, so managing a starter cannot run its enclosing row.
+ - Draft headings remain shared for one visit to the new-session screen, including
+   changes of draft ID. Their index is reactive state, and project-name
+-  substitution treats replacement metacharacters literally.
++  substitution treats replacement metacharacters literally. Where the heading
++  opens the project picker, the name sits in a button with no padding of its
++  own: a `::before` larger than the button draws the hit area and the hover
++  and focus fill, so the name keeps the width it has in the plain heading and
++  nothing moves. Padding on the button, even cancelled by negative margins,
++  took its width from the name under `max-w-full`;
++  `scripts/perf/draft-welcome.browser.test.mjs` compares the two. In the
++  compact heading, punctuation glued to the name's last grapheme stays inside
++  that button, so the line still cannot break between them.
+ - File reference ranges parse before single-line suffixes so `:10-20` cannot
+   truncate to `:10`. Fenced-output matching requires an extension-bearing path
+   and does not recognize backslash-separated Windows paths; inline-code
 diff --git a/packages/ui/src/components/chat/DraftProjectName.tsx b/packages/ui/src/components/chat/DraftProjectName.tsx
-index 7436828ac..93cf68c5d 100644
+index 7436828ac..9f15ad0ed 100644
 --- a/packages/ui/src/components/chat/DraftProjectName.tsx
 +++ b/packages/ui/src/components/chat/DraftProjectName.tsx
 @@ -1,5 +1,6 @@
@@ -9,18 +30,11 @@ index 7436828ac..93cf68c5d 100644
  
  const Segmenter = globalThis.Intl?.Segmenter;
  const graphemes = Segmenter ? new Segmenter() : null;
-@@ -15,27 +16,52 @@ const lastGraphemeStart = (label: string): number => {
+@@ -15,27 +16,46 @@ const lastGraphemeStart = (label: string): number => {
  
  const MORPH_CLASS = 'inline-block max-w-full align-top font-medium data-[width-morphing]:overflow-hidden data-[width-morphing]:whitespace-nowrap';
  
 -export const DraftProjectName: React.FC<{ label: string; trailingText?: string }> = ({ label, trailingText }) => {
-+/**
-+ * With `onOpenPicker` the project's name in the new-session heading is also
-+ * the way into the composer's project picker: the padding sits on negative
-+ * margins, so the touch target grows around the same glyphs and the heading
-+ * does not move. Punctuation glued to the name's last grapheme stays inside
-+ * the target, so the line still cannot break between them.
-+ */
 +const PickerTarget: React.FC<{ onOpenPicker?: () => void; children: React.ReactNode }> = ({ onOpenPicker, children }) => {
 +    const pickerOpen = useDraftProjectPickerOpen();
 +    if (!onOpenPicker) return <>{children}</>;
@@ -30,7 +44,8 @@ index 7436828ac..93cf68c5d 100644
 +            onClick={onOpenPicker}
 +            aria-haspopup="dialog"
 +            aria-expanded={pickerOpen}
-+            className="-mx-1.5 -my-2 inline-block max-w-full cursor-pointer rounded-md px-1.5 py-2 align-top text-start hover:bg-[var(--interactive-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
++            data-draft-project-picker-request=""
++            className="relative isolate inline-block max-w-full cursor-pointer align-top text-start before:absolute before:-inset-x-1.5 before:-inset-y-2 before:-z-10 before:rounded-md hover:before:bg-[var(--interactive-hover)] focus-visible:bg-none focus-visible:before:bg-[var(--interactive-hover)]"
 +        >
 +            {children}
 +        </button>
@@ -70,7 +85,7 @@ index 7436828ac..93cf68c5d 100644
          </>
      );
 diff --git a/packages/ui/src/components/chat/column/DraftWelcome.tsx b/packages/ui/src/components/chat/column/DraftWelcome.tsx
-index 2964ced28..a6ed7bf57 100644
+index 2964ced28..c745f2c8e 100644
 --- a/packages/ui/src/components/chat/column/DraftWelcome.tsx
 +++ b/packages/ui/src/components/chat/column/DraftWelcome.tsx
 @@ -1,10 +1,13 @@
@@ -108,25 +123,20 @@ index 2964ced28..a6ed7bf57 100644
              />
          </>
      );
-@@ -43,6 +51,17 @@ export const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false
+@@ -42,7 +50,11 @@ export const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false
+             : null) ?? state.projects[0] ?? null;
          return project ? getProjectDisplayLabel(project) : null;
      }, [draftTarget, selectedProjectId]));
-     const draftHeading = useDraftHeading(projectLabel, 'template');
+-    const draftHeading = useDraftHeading(projectLabel, 'template');
++    const draftHeading = useDraftHeading(projectLabel);
 +    const pickerOpen = useDraftProjectPickerOpen();
 +    const isMobile = useUIStore((state) => state.isMobile);
-+    // The picker the heading opens lives in the composer; VS Code shows no
-+    // draft target selectors, so there the name stays plain text. While the
-+    // draft fades out the name stops being a target: `pointer-events-none`
-+    // keeps the mouse out but not the keyboard.
 +    const openProjectPicker = isVSCodeRuntime() || exiting ? undefined : requestDraftProjectPicker;
-+    // A phone taps the whole line, not a word inside it: the heading itself is
-+    // the target there. Desktop keeps the project name as the entry, so the
-+    // line around it stays plain text.
 +    const wholeHeadingIsTarget = isMobile && Boolean(openProjectPicker);
  
      return (
          <div className={cn(
-@@ -50,7 +69,17 @@ export const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false
+@@ -50,7 +62,17 @@ export const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false
              exiting && 'pointer-events-none opacity-0',
          )}>
              <h1 className="w-full wrap-anywhere text-balance text-3xl font-normal tracking-tight text-foreground">
@@ -137,7 +147,7 @@ index 2964ced28..a6ed7bf57 100644
 +                        onClick={openProjectPicker}
 +                        aria-haspopup="dialog"
 +                        aria-expanded={pickerOpen}
-+                        className="-m-2 inline-block max-w-full cursor-pointer rounded-lg p-2 text-center hover:bg-[var(--interactive-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
++                        className="relative isolate inline-block max-w-full cursor-pointer text-center before:absolute before:-inset-2 before:-z-10 before:rounded-lg hover:before:bg-[var(--interactive-hover)] focus-visible:bg-none focus-visible:before:bg-[var(--interactive-hover)]"
 +                    >
 +                        {renderDraftTitle(draftHeading, projectLabel)}
 +                    </button>
@@ -146,7 +156,7 @@ index 2964ced28..a6ed7bf57 100644
              <DraftPresetChips
                  onSubmit={(starter) => useInputStore.getState().requestPresetSubmit(starter.submitText, starter.ref.type)}
 diff --git a/packages/ui/src/components/chat/composer/DOCUMENTATION.md b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
-index 98aa106da..3becd2436 100644
+index f74b8924d..2b55877d2 100644
 --- a/packages/ui/src/components/chat/composer/DOCUMENTATION.md
 +++ b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
 @@ -903,7 +903,7 @@ the row's head states the file and line it anchors to.
@@ -158,55 +168,81 @@ index 98aa106da..3becd2436 100644
  | `comment/` | Mobile comment mode: quoted-selection state, its scope ownership, and the shell that replaces the composer while a comment is written |
  | `submit/` | Turning what the user has into what gets sent. `guestCommands.ts` routes an extension's slash command (`contributes.commands`) before anything is sent: `/name args` never reaches the model, the extension resolves it into a chip |
  | `attachments/` | Files: paths, drop payloads |
-@@ -1701,6 +1701,22 @@ command can leave the queue untouched and delivery can take only part of it.
+@@ -1706,6 +1706,39 @@ command can leave the queue untouched and delivery can take only part of it.
    draft target UI is mounted.
    Keyboard selection returns focus to the current form's composer, including
    when the selected value is unchanged.
 +  The project's name inside a new-session heading is the same entry with a
 +  larger touch target: it asks `state/draftProjectPickerRequest.ts` for the
-+  picker, and the surface that owns the popup or the mobile sheet answers and
-+  reports its open state back for the name's `aria-expanded`. The compact
-+  draft welcome renders the same name, so a phone reaches the sheet from the
-+  heading too, and there the whole heading line is the target: the project
-+  name alone is too small for a touch screen. The request travels through a
-+  store rather than a callback because that welcome renders the heading in
-+  another component from the composer, and it is delivered from a
-+  subscription rather than an effect so the picker's state lands in the same
-+  batch as the tap, before the mobile shell decides whether to fold the
-+  composer as the keyboard hides. On a phone the composer's draft-target hook
-+  answers the request and reports the sheet's state, since the desktop
-+  selectors are not mounted there; desktop answers through the selectors. VS Code shows no draft target selectors, so
-+  there the heading stays plain text, and it stops being a target while the
-+  draft fades out.
++  picker, and the surface that owns the popup or the mobile sheet answers
++  through `hooks/useDraftProjectPickerOwner.ts`, which also reports the
++  picker's open state back for the name's `aria-expanded`. The heading and
++  the `open_draft_project_picker` shortcut share one open, which seeds the
++  active row from the committed project the way the trigger does, so Enter
++  without typing repeats it. On desktop the heading toggles: a second click
++  closes the popup. The popover counts a press or a focus move onto the
++  heading as inside (`isDraftProjectPickerRequestEvent` cancels the
++  `outside-press` and `focus-out` dismissals); otherwise pressing the heading
++  closes the popup on pointer down and its click opens it again with the
++  search cleared. The compact draft welcome renders the same name, so a
++  phone reaches the sheet from the heading too, and there the whole heading
++  line is the target: the project name alone is too small for a touch
++  screen. That includes a heading that names no project (a chat draft),
++  since the sheet is where the user picks one. Desktop keeps the name as the
++  target and the words around it stay plain text. Both headings take the
++  template from `useDraftHeading` and put the name at its `{project}`
++  placeholder, never at the first match in the finished sentence: a project
++  called `lead` would otherwise make the earlier word in "What will this
++  lead take on in lead?" the target. The request travels through a module listener rather than a
++  callback because that welcome renders the heading in another component
++  from the composer, and the owner is called from inside the tap's click
++  handler so the picker's state lands in the same batch as the tap, before
++  the mobile shell decides whether to fold the composer as the keyboard
++  hides. On a phone the composer's draft-target hook owns the request and
++  the sheet's state, since the desktop selectors are not mounted there;
++  desktop answers through the selectors. VS Code shows no draft target
++  selectors, so there the heading stays plain text. While the draft fades
++  out the heading stops being a target: the fading wrapper's
++  `pointer-events-none` keeps the mouse out but not the keyboard, so the
++  button is not rendered at all.
  - `input/createComposerKeyHandler.ts` maps Ctrl+N/P to the active command, skill, snippet, or
    mention picker after its IME guard.
  
 diff --git a/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx b/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx
-index b84e657f5..cc0dc0900 100644
+index b84e657f5..3c00e7c7c 100644
 --- a/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx
 +++ b/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx
-@@ -1,7 +1,11 @@
+@@ -1,16 +1,23 @@
  import React from 'react';
  import { DraftProjectName } from '@/components/chat/DraftProjectName';
++import { hasRightToLeftText, isolateInsertedText } from '@/lib/i18n/textDirection';
  
 -export const renderDraftTitle = (title: string, projectLabel: string | null): React.ReactNode => {
+-    if (!projectLabel) return title;
+-    const projectIndex = title.indexOf(projectLabel);
+-    if (projectIndex === -1) return title;
++const PROJECT_PLACEHOLDER = '{project}';
++
 +export const renderDraftTitle = (
-+    title: string,
++    template: string,
 +    projectLabel: string | null,
 +    onOpenProjectPicker?: () => void,
 +): React.ReactNode => {
-     if (!projectLabel) return title;
-     const projectIndex = title.indexOf(projectLabel);
-     if (projectIndex === -1) return title;
-@@ -9,7 +13,7 @@ export const renderDraftTitle = (title: string, projectLabel: string | null): Re
++    if (!projectLabel) return template;
++    const projectIndex = template.indexOf(PROJECT_PLACEHOLDER);
++    if (projectIndex === -1) return template;
+ 
      return (
          <>
-             {title.slice(0, projectIndex)}
+-            {title.slice(0, projectIndex)}
 -            <DraftProjectName label={projectLabel} />
-+            <DraftProjectName label={projectLabel} onOpenPicker={onOpenProjectPicker} />
-             {title.slice(projectIndex + projectLabel.length)}
+-            {title.slice(projectIndex + projectLabel.length)}
++            {template.slice(0, projectIndex)}
++            <DraftProjectName label={isolateInsertedText(projectLabel, hasRightToLeftText(template))} onOpenPicker={onOpenProjectPicker} />
++            {template.slice(projectIndex + PROJECT_PLACEHOLDER.length)}
          </>
      );
+ };
 diff --git a/packages/ui/src/components/chat/composer/input/renderComposerForm.tsx b/packages/ui/src/components/chat/composer/input/renderComposerForm.tsx
 index bc3bca324..3275fcb47 100644
 --- a/packages/ui/src/components/chat/composer/input/renderComposerForm.tsx
@@ -229,14 +265,14 @@ index bc3bca324..3275fcb47 100644
                  </div>
              ) : null}
 diff --git a/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts b/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts
-index 2dd6bee19..78599095b 100644
+index 2dd6bee19..d21bcd633 100644
 --- a/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts
 +++ b/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts
 @@ -13,12 +13,13 @@ import { useDraftHeading } from '../../useDraftHeading';
  import { useDraftTarget } from '../../composer/state/useDraftTarget';
  import { isSpaceCreationRequest } from '@/lib/spaces/space-creation-requests';
  import { isDraftSendWaiting, subscribeDraftSendWaiting } from '@/lib/worktrees/pendingDraftWorktree';
-+import { setDraftProjectPickerOpen, useDraftProjectPickerRequest } from '../state/draftProjectPickerRequest';
++import { useDraftProjectPickerOwner } from '@/hooks/useDraftProjectPickerOwner';
  import type { ChatInputProps } from './chatInputProps';
  
  type Dependencies = {
@@ -256,32 +292,24 @@ index 2dd6bee19..78599095b 100644
      const { isMobile } = preferences;
      const { isDesktopExpanded } = expansion;
      const { draftPresentationExiting } = props;
-@@ -63,6 +64,19 @@ export function useComposerDraftTarget({
+@@ -63,6 +64,11 @@ export function useComposerDraftTarget({
          setMobileDraftPicker(picker);
      }, [refreshDraftTarget, setMobileDraftPicker]);
  
-+    // The compact draft welcome's heading is a second way into the picker on a
-+    // phone, where the desktop selectors are not mounted. It asks through the
-+    // same store and the sheet answers; the heading reads its open state back.
-+    useDraftProjectPickerRequest(React.useCallback(() => {
-+        if (!isMobile || !showDraftTargetSelectors || !selectedDraftProject) return;
++    useDraftProjectPickerOwner(isMobile, mobileDraftPicker === 'project', () => {
++        if (!showDraftTargetSelectors || !selectedDraftProject) return;
 +        setMobileDraftPicker('project');
-+    }, [isMobile, selectedDraftProject, setMobileDraftPicker, showDraftTargetSelectors]));
-+    React.useEffect(() => {
-+        if (!isMobile) return;
-+        setDraftProjectPickerOpen(mobileDraftPicker === 'project');
-+        return () => setDraftProjectPickerOpen(false);
-+    }, [isMobile, mobileDraftPicker]);
++    });
 +
      const isolatedSpacesEnabled = useUIStore((state) => state.isolatedSpacesEnabled);
  
      const [newSpaceProject, setNewSpaceProject] = React.useState<{ id: string; path: string } | null>(null);
 diff --git a/packages/ui/src/components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx b/packages/ui/src/components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx
 new file mode 100644
-index 000000000..831026b5c
+index 000000000..16d7223cd
 --- /dev/null
 +++ b/packages/ui/src/components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,108 @@
 +import React, { act } from 'react';
 +import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 +import { Window } from 'happy-dom';
@@ -303,148 +331,322 @@ index 000000000..831026b5c
 +    dom.close();
 +  });
 +
-+  test('answers one open per request, never on mount', async () => {
-+    const { createRoot } = await import('react-dom/client');
-+    const { requestDraftProjectPicker, useDraftProjectPickerRequest } = await import('../draftProjectPickerRequest');
-+
-+    const opened: number[] = [];
-+    const Harness = () => {
-+      useDraftProjectPickerRequest(() => opened.push(opened.length + 1));
-+      return null;
-+    };
-+    const container = document.createElement('div');
-+    const root = createRoot(container);
-+
-+    await act(async () => root.render(<Harness />));
-+    expect(opened).toEqual([]);
-+
-+    await act(async () => requestDraftProjectPicker());
-+    expect(opened).toEqual([1]);
-+
-+    await act(async () => requestDraftProjectPicker());
-+    expect(opened).toEqual([1, 2]);
-+
-+    await act(async () => root.unmount());
-+    // A request after unmount reaches nobody.
-+    await act(async () => requestDraftProjectPicker());
-+    expect(opened).toEqual([1, 2]);
-+  });
-+
-+  test('the heading name is a button only where a picker exists', async () => {
++  test('the heading name opens the owner picker once per tap and shows whether it is open', async () => {
 +    const { createRoot } = await import('react-dom/client');
 +    const { DraftProjectName } = await import('../../../DraftProjectName');
-+    const { setDraftProjectPickerOpen } = await import('../draftProjectPickerRequest');
++    const { requestDraftProjectPicker } = await import('../draftProjectPickerRequest');
++    const { useDraftProjectPickerOwner } = await import('@/hooks/useDraftProjectPickerOwner');
++
++    const opened: number[] = [];
++    let closePicker = () => {};
++    const Owner = ({ owner }: { owner: boolean }) => {
++      const [open, setOpen] = React.useState(false);
++      closePicker = () => setOpen(false);
++      useDraftProjectPickerOwner(owner, open, () => {
++        opened.push(opened.length + 1);
++        setOpen(true);
++      });
++      return null;
++    };
++    const Screen = ({ owner, mounted = true }: { owner: boolean; mounted?: boolean }) => (
++      <>
++        {mounted ? <Owner owner={owner} /> : null}
++        <DraftProjectName label="acme" trailingText="?" onOpenPicker={requestDraftProjectPicker} />
++      </>
++    );
++    const container = document.createElement('div');
++    const root = createRoot(container);
++    const expanded = () => container.querySelector('button')?.getAttribute('aria-expanded');
++
++    await act(async () => root.render(<Screen owner />));
++    expect(opened).toEqual([]);
++    expect(container.querySelector('button')?.getAttribute('aria-haspopup')).toBe('dialog');
++    expect(expanded()).toBe('false');
++
++    await act(async () => container.querySelector('button')?.click());
++    expect(opened).toEqual([1]);
++    expect(expanded()).toBe('true');
++
++    await act(async () => container.querySelector('button')?.click());
++    expect(opened).toEqual([1, 2]);
++
++    await act(async () => closePicker());
++    expect(expanded()).toBe('false');
++
++    await act(async () => root.render(<Screen owner={false} />));
++    await act(async () => container.querySelector('button')?.click());
++    expect(opened).toEqual([1, 2]);
++    expect(expanded()).toBe('false');
++
++    await act(async () => root.render(<Screen owner />));
++    await act(async () => container.querySelector('button')?.click());
++    expect(expanded()).toBe('true');
++    await act(async () => root.render(<Screen owner mounted={false} />));
++    expect(expanded()).toBe('false');
++    await act(async () => container.querySelector('button')?.click());
++    expect(opened).toEqual([1, 2, 3]);
++
++    await act(async () => root.unmount());
++  });
++
++  test('the desktop heading opens the picker from the project name, not an earlier word that matches it', async () => {
++    const { createRoot } = await import('react-dom/client');
++    const { renderDraftTitle } = await import('../../input/ComposerDraftTitle');
 +
 +    const container = document.createElement('div');
 +    const root = createRoot(container);
 +
-+    await act(async () => root.render(<DraftProjectName label="acme" />));
++    await act(async () => root.render(<h1>{renderDraftTitle('What will this lead take on in {project}?', 'lead', () => {})}</h1>));
++    expect(container.textContent).toBe('What will this lead take on in lead?');
++    expect(container.querySelector('h1')?.firstChild?.textContent).toBe('What will this lead take on in ');
++    expect(container.querySelector('button')?.textContent).toBe('lead');
++
++    await act(async () => root.unmount());
++  });
++
++  test('the heading name stays plain text where there is no picker', async () => {
++    const { createRoot } = await import('react-dom/client');
++    const { DraftProjectName } = await import('../../../DraftProjectName');
++
++    const container = document.createElement('div');
++    const root = createRoot(container);
++
++    await act(async () => root.render(<DraftProjectName label="acme" trailingText="?" />));
 +    expect(container.querySelector('button')).toBeNull();
-+    expect(container.textContent).toBe('acme');
-+
-+    let clicks = 0;
-+    await act(async () => root.render(<DraftProjectName label="acme" onOpenPicker={() => { clicks += 1; }} />));
-+    const button = container.querySelector('button');
-+    expect(button?.getAttribute('aria-haspopup')).toBe('dialog');
-+    expect(button?.getAttribute('aria-expanded')).toBe('false');
-+    await act(async () => button?.click());
-+    expect(clicks).toBe(1);
-+
-+    await act(async () => setDraftProjectPickerOpen(true));
-+    expect(container.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
-+
-+    await act(async () => setDraftProjectPickerOpen(false));
-+    expect(container.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
++    expect(container.textContent).toBe('acme?');
 +
 +    await act(async () => root.unmount());
 +  });
 +});
 diff --git a/packages/ui/src/components/chat/composer/state/draftProjectPickerRequest.ts b/packages/ui/src/components/chat/composer/state/draftProjectPickerRequest.ts
 new file mode 100644
-index 000000000..2b61e6745
+index 000000000..cff8df1d3
 --- /dev/null
 +++ b/packages/ui/src/components/chat/composer/state/draftProjectPickerRequest.ts
-@@ -0,0 +1,42 @@
-+import React from 'react';
+@@ -0,0 +1,30 @@
 +import { create } from 'zustand';
 +
-+// The project name inside a new-session heading is a second, larger way into
-+// the project picker the composer shows beside it. The heading only asks; the
-+// composer owns the popup and the mobile sheet, so it answers and reports
-+// whether the picker is open back for the heading's `aria-expanded`. The
-+// heading lives in a different component from the picker on some layouts (the
-+// compact draft welcome), which is why the request travels through a store
-+// instead of a callback prop.
-+//
-+// A counter rather than a flag: a tap while the picker is already open still
-+// counts as a request, and no request outlives the tap that made it.
-+const useRequest = create<{ nonce: number; open: boolean }>(() => ({ nonce: 0, open: false }));
++type DraftProjectPickerRequestListener = () => void;
 +
-+/** Asks the composer showing the draft to open its project picker. */
-+export function requestDraftProjectPicker(): void {
-+    useRequest.setState((state) => ({ nonce: state.nonce + 1 }));
++const requestListeners = new Set<DraftProjectPickerRequestListener>();
++const useDraftProjectPickerOpenStore = create<{ open: boolean }>(() => ({ open: false }));
++
++export function isDraftProjectPickerRequestEvent(event: Event | undefined): boolean {
++    const target = event instanceof FocusEvent ? event.relatedTarget : event?.target;
++    return target instanceof Element && target.closest('[data-draft-project-picker-request]') !== null;
 +}
 +
-+/** Reports the picker's open state; the surface that owns it writes this. */
++export function requestDraftProjectPicker(): void {
++    for (const listener of [...requestListeners]) listener();
++}
++
++export function subscribeDraftProjectPickerRequests(listener: DraftProjectPickerRequestListener): () => void {
++    requestListeners.add(listener);
++    return () => {
++        requestListeners.delete(listener);
++    };
++}
++
 +export function setDraftProjectPickerOpen(open: boolean): void {
-+    useRequest.setState({ open });
++    useDraftProjectPickerOpenStore.setState({ open });
 +}
 +
 +export function useDraftProjectPickerOpen(): boolean {
-+    return useRequest((state) => state.open);
-+}
-+
-+/**
-+ * Runs `open` once for every request made after this hook mounted. Delivered
-+ * from the store subscription rather than an effect: the tap must commit the
-+ * picker's state in the same batch as the click, because the mobile shell
-+ * reads it to decide whether to fold the composer as the keyboard hides.
-+ */
-+export function useDraftProjectPickerRequest(open: () => void): void {
-+    const openRef = React.useRef(open);
-+    openRef.current = open;
-+    React.useEffect(() => useRequest.subscribe((state, previous) => {
-+        if (state.nonce !== previous.nonce) openRef.current();
-+    }), []);
++    return useDraftProjectPickerOpenStore((state) => state.open);
 +}
 diff --git a/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx b/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx
-index fe1f1128e..858d35114 100644
+index fe1f1128e..7bc82d930 100644
 --- a/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx
 +++ b/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx
-@@ -44,6 +44,7 @@ import { isSpaceDirectory } from '@/lib/spaces/space-route';
+@@ -44,6 +44,8 @@ import { isSpaceDirectory } from '@/lib/spaces/space-route';
  import { findIntegrateCheckout } from '@/lib/worktrees/integrateCheckouts';
  import { normalizePath } from '../attachments/filePaths';
  import { getProjectDisplayLabel, type DraftTargetProject } from '../state/useDraftTarget';
-+import { useDraftProjectPickerRequest, setDraftProjectPickerOpen } from '../state/draftProjectPickerRequest';
++import { useDraftProjectPickerOwner } from '@/hooks/useDraftProjectPickerOwner';
++import { isDraftProjectPickerRequestEvent } from '../state/draftProjectPickerRequest';
  import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
  import { DraftsHerePicker } from './DraftsHerePicker';
  import { sessionEvents } from '@/lib/sessionEvents';
-@@ -200,7 +201,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
+@@ -200,7 +202,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
          setOpenPicker(null);
      };
  
 -    useKeybind('open_draft_project_picker', () => {
-+    // One entry, three ways: the shortcut, the trigger itself, and the project
-+    // name in the new-session heading (a bigger touch target). Seed the active
-+    // row from the committed project so Enter without typing repeats it.
-+    const openProjectPicker = React.useCallback(() => {
++    const openProjectPicker = () => {
          projectTriggerRef.current?.focus();
          setProjectFocusReturn(false);
          setProjectQuery('');
-@@ -208,7 +212,15 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
+@@ -208,6 +210,12 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
              projects.some((project) => project.id === selectedProject.id) ? selectedProject.id : null,
          );
          setOpenPicker('project');
--    });
-+    }, [projects, selectedProject.id]);
++    };
 +
 +    useKeybind('open_draft_project_picker', openProjectPicker);
-+    useDraftProjectPickerRequest(openProjectPicker);
-+    // The heading's project name carries `aria-expanded` from this state.
-+    React.useEffect(() => {
-+        setDraftProjectPickerOpen(openPicker === 'project');
-+        return () => setDraftProjectPickerOpen(false);
-+    }, [openPicker]);
++    useDraftProjectPickerOwner(true, openPicker === 'project', () => {
++        if (openPicker === 'project') setOpenPicker(null);
++        else openProjectPicker();
+     });
      useKeybind('open_draft_worktree_picker', () => {
          if (!showBranchSelector) return false;
-         worktreeTriggerRef.current?.focus();
+@@ -272,6 +280,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
+                         setOpenPicker('project');
+                         return;
+                     }
++                    if ((eventDetails?.reason === 'outside-press' || eventDetails?.reason === 'focus-out') && isDraftProjectPickerRequestEvent(eventDetails.event)) {
++                        eventDetails.cancel();
++                        return;
++                    }
+                     setProjectQuery('');
+                     setProjectActiveId(null);
+                     const reason = eventDetails?.reason;
+diff --git a/packages/ui/src/components/chat/useDraftHeading.ts b/packages/ui/src/components/chat/useDraftHeading.ts
+index 95290f57f..95aeaa112 100644
+--- a/packages/ui/src/components/chat/useDraftHeading.ts
++++ b/packages/ui/src/components/chat/useDraftHeading.ts
+@@ -17,20 +17,19 @@ useSessionUIStore.subscribe((state, previous) => {
+   useDraftVisit.setState(({ visit }) => ({ visit: visit + 1, moment: draftMomentAt(new Date()) }));
+ });
+ 
+-export function useDraftHeading(projectLabel: string | null, format: 'text' | 'template' = 'text'): string {
++export function useDraftHeading(projectLabel: string | null): string {
+   const { t } = useI18n();
+   const copy = useEasterEggCopy();
+   const visit = useDraftVisit((state) => state.visit);
+   const moment = useDraftVisit((state) => state.moment);
+   const lead = useSessionUIStore((state) => state.newSessionDraft.lead === true);
+-  const params = projectLabel && format === 'text' ? { project: projectLabel } : undefined;
+   if (lead) {
+     return projectLabel
+-      ? t('chat.emptyState.leadDraftTitleWithProject', params)
++      ? t('chat.emptyState.leadDraftTitleWithProject')
+       : t('chat.emptyState.leadDraftTitle');
+   }
+   if (!projectLabel) return t('chat.emptyState.draftTitle');
+   const line = copy ? draftTitleLine(copy, moment, SEED + visit) : null;
+-  if (!line) return t('chat.emptyState.draftTitleWithProject', params);
+-  return format === 'template' ? line : line.replace('{project}', () => projectLabel);
++  if (!line) return t('chat.emptyState.draftTitleWithProject');
++  return line;
+ }
+diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
+index 4fdceeb0a..ea78cdc70 100644
+--- a/packages/ui/src/hooks/DOCUMENTATION.md
++++ b/packages/ui/src/hooks/DOCUMENTATION.md
+@@ -4,7 +4,7 @@
+ 
+ `packages/ui/src/hooks` holds React hooks that connect shared surfaces to app state: session activity and status, the chat timeline's scroll ownership, TTS and dictation playback, URL routing, keyboard shortcuts, directory and project resolution, worktree resolution, background synchronization, and the desktop tray bridge.
+ 
+-A hook here owns the lifetime of what it subscribes to. Mechanics that another module already documents stay there: chat scroll detail in `components/chat/lib/scroll/DOCUMENTATION.md`, read-aloud playback in `lib/voice/DOCUMENTATION.md`, URL semantics in `lib/router/DOCUMENTATION.md`, worktree reads in `lib/worktrees/DOCUMENTATION.md`, and provider registries in `lib/source-control/DOCUMENTATION.md`.
++A hook here owns the lifetime of what it subscribes to. Mechanics that another module already documents stay there: chat scroll detail in `components/chat/lib/scroll/DOCUMENTATION.md`, read-aloud playback in `lib/voice/DOCUMENTATION.md`, URL semantics in `lib/router/DOCUMENTATION.md`, worktree reads in `lib/worktrees/DOCUMENTATION.md`, provider registries in `lib/source-control/DOCUMENTATION.md`, and the new-session heading's way into the project picker (`useDraftProjectPickerOwner`) in `components/chat/composer/DOCUMENTATION.md`.
+ 
+ ## Invariants
+ 
+diff --git a/packages/ui/src/hooks/useDraftProjectPickerOwner.ts b/packages/ui/src/hooks/useDraftProjectPickerOwner.ts
+new file mode 100644
+index 000000000..ed0d48894
+--- /dev/null
++++ b/packages/ui/src/hooks/useDraftProjectPickerOwner.ts
+@@ -0,0 +1,24 @@
++import React from 'react';
++
++import {
++    setDraftProjectPickerOpen,
++    subscribeDraftProjectPickerRequests,
++} from '@/components/chat/composer/state/draftProjectPickerRequest';
++
++export function useDraftProjectPickerOwner(owner: boolean, pickerOpen: boolean, openPicker: () => void): void {
++    const openPickerRef = React.useRef(openPicker);
++    React.useLayoutEffect(() => {
++        openPickerRef.current = openPicker;
++    });
++
++    React.useEffect(() => {
++        if (!owner) return;
++        return subscribeDraftProjectPickerRequests(() => openPickerRef.current());
++    }, [owner]);
++
++    React.useEffect(() => {
++        if (!owner) return;
++        setDraftProjectPickerOpen(pickerOpen);
++        return () => setDraftProjectPickerOpen(false);
++    }, [owner, pickerOpen]);
++}
+diff --git a/scripts/perf/draft-welcome.browser.test.mjs b/scripts/perf/draft-welcome.browser.test.mjs
+index 3841c2989..4b6e83a5b 100644
+--- a/scripts/perf/draft-welcome.browser.test.mjs
++++ b/scripts/perf/draft-welcome.browser.test.mjs
+@@ -23,15 +23,22 @@ async function createDraftFixture() {
+     import { useUIStore } from '@/stores/useUIStore';
+     import { useSessionUIStore } from '@/sync/session-ui-store';
+     import '@/index.css';
++    import { renderDraftTitle } from '@/components/chat/composer/input/ComposerDraftTitle';
+ 
+     const params = new URLSearchParams(location.search);
++    // VS Code shows no project picker, so its heading is the plain one.
++    if (params.get('runtime') === 'vscode') window.__VSCODE_CONFIG__ = { workspaceFolder: '/project-0' };
+     const labels = [params.get('project'), 'Notes'];
+     const projects = labels.map((label, i) => ({ id: String(i), label, path: '/project-' + i, addedAt: 1, lastOpenedAt: 1 }));
+     useUIStore.getState().setDraftStartersVisible(false);
++    useUIStore.setState({ isMobile: params.get('mobile') === '1' });
+     useProjectsStore.setState({ projects, activeProjectId: projects[0].id });
+     useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projects[0].id, lead: params.get('lead') === '1' });
+     window.chooseProject = (i) => useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: projects[i].id, directoryOverride: projects[i].path });
+-    createRoot(document.getElementById('root')).render(<I18nProvider><DraftWelcome /></I18nProvider>);
++    // The desktop heading above the composer renders the same name through renderDraftTitle.
++    const openPicker = params.get('picker') === '1' ? () => {} : undefined;
++    const desktopHeading = <h1 className="text-3xl">{renderDraftTitle('Where do we start in {project}?', labels[0], openPicker)}</h1>;
++    createRoot(document.getElementById('root')).render(<I18nProvider>{params.get('view') === 'desktop' ? desktopHeading : <DraftWelcome />}</I18nProvider>);
+   `);
+   // The plain draft heading picks a random line; pin it to one that ends in words.
+   writeFileSync(path.join(fixture, 'easter-egg-copy.ts'), `
+@@ -178,6 +185,38 @@ async function assertHeadingFits(client, url, project, { lead = true, template =
+   assertLayout(await evaluate(measureHeading));
+ }
+ 
++// Where the heading opens the project picker, the name sits in a button. The button's padding must not
++// take width from the name: a long name clips or wraps at the same place as in the plain heading.
++async function assertPickerTargetKeepsNameWidth(client, url, { view, variants }) {
++  const project = 'project-'.repeat(32);
++  const measure = async (query) => {
++    const loaded = client.once('Page.loadEventFired');
++    await client.send('Page.navigate', { url: `${url}?project=${encodeURIComponent(project)}&lead=0&view=${view}&template=${encodeURIComponent(PLAIN_TEMPLATE)}&${query}` });
++    await loaded;
++    const deadline = Date.now() + 10_000;
++    for (;;) {
++      const result = await client.send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression: `document.fonts.ready.then(() => {
++        const heading = document.querySelector('h1');
++        const name = heading && [...heading.querySelectorAll('span')].find((span) => span.textContent.startsWith('project-'));
++        if (!name) return null;
++        const box = name.getBoundingClientRect();
++        return { left: Math.round(box.left), width: Math.round(box.width), headingHeight: Math.round(heading.getBoundingClientRect().height), buttons: heading.querySelectorAll('button').length };
++      })` });
++      if (result.result.value) return result.result.value;
++      assert.ok(Date.now() < deadline, `the ${view} heading never rendered for ${query}`);
++      await wait(50);
++    }
++  };
++  const results = [];
++  for (const variant of variants) results.push(await measure(variant));
++  const [plain, ...targets] = results;
++  assert.equal(plain.buttons, 0, `the ${view} heading without a picker has no button`);
++  for (const [index, target] of targets.entries()) {
++    assert.equal(target.buttons, 1, `the ${view} heading with a picker (${variants[index + 1]}) has one button`);
++    assert.deepEqual({ ...target, buttons: 0 }, plain, `the ${view} heading with a picker (${variants[index + 1]}) keeps the name where the plain heading has it`);
++  }
++}
++
+ let chrome;
+ try {
+   chrome = resolveChrome(process.env.OPENCHAMBER_TEST_CHROME);
+@@ -208,6 +247,10 @@ test('a compact new-session heading shows a long project name and the text after
+     // A short draft area, such as a phone in landscape: a tall heading must stay reachable.
+     await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: true });
+     await assertHeadingFits(client, fixture.url, 'project-'.repeat(32), { lead: false });
++    await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
++    await assertPickerTargetKeepsNameWidth(client, fixture.url, { view: 'compact', variants: ['runtime=vscode', 'mobile=0', 'mobile=1'] });
++    await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
++    await assertPickerTargetKeepsNameWidth(client, fixture.url, { view: 'desktop', variants: ['picker=0', 'picker=1'] });
+   } finally {
+     client?.close();
+     if (browser && browser.exitCode === null) {
