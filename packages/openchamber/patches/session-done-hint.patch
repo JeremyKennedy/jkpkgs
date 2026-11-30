@@ -78,7 +78,7 @@ index 3392089c8..8e0877a13 100644
  
    const sessionsIn = React.useCallback((path: string): Session[] => sessionsInWorktree(sessions, path), [sessions]);
 diff --git a/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx b/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx
-index ea4d05afd..4d17e4a38 100644
+index 22241d515..8d51e8611 100644
 --- a/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx
 +++ b/packages/ui/src/components/sections/openchamber/SessionWorkSettings.tsx
 @@ -2,6 +2,7 @@ import React from 'react';
@@ -89,24 +89,15 @@ index ea4d05afd..4d17e4a38 100644
  import {
    SettingsCheckboxRow,
    SettingsFieldRow,
-@@ -16,20 +17,24 @@ import { isVSCodeRuntime } from '@/lib/desktop';
+@@ -16,6 +17,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
  import { useI18n } from '@/lib/i18n';
  import { updateDesktopSettings } from '@/lib/persistence';
- import { DEFAULT_WORK_PAGE_SIZE, WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/workPageSize';
+ import { DEFAULT_WORK_PAGE_SIZE, WORK_PAGE_SIZE_MAX, WORK_PAGE_SIZE_MIN } from '@/lib/sidebarSections';
 +import { useRoutingStore, selectSafetyNetAvailable } from '@/stores/useRoutingStore';
  import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
  import { useUIStore } from '@/stores/useUIStore';
  
- /**
-  * What the sidebar lists: the Chats section and "In work" (the sidebar block,
-  * the Track / Done actions, and sessions going in on a sent message) with the
-- * number of works the block opens with. Jev decides nothing here (it only
-- * hints that work looks done, which the info explains), so no Jev access note.
-+ * number of works the block opens with. The Looks done hint is the Small
-+ * Model's, so its row carries the Jev access note when Jev is unavailable.
-  */
- 
- export const SessionWorkSettings: React.FC = () => {
+@@ -23,6 +25,9 @@ export const SessionWorkSettings: React.FC = () => {
    const { t } = useI18n();
    const enabled = useUIStore((state) => state.sessionWorkEnabled);
    const setEnabled = useUIStore((state) => state.setSessionWorkEnabled);
@@ -116,7 +107,7 @@ index ea4d05afd..4d17e4a38 100644
    const showChatsSection = useSessionDisplayStore((state) => state.showChatsSection);
    const setShowChatsSection = useSessionDisplayStore((state) => state.setShowChatsSection);
    const workPageSize = useSessionDisplayStore((state) => state.workPageSize);
-@@ -74,6 +79,16 @@ export const SessionWorkSettings: React.FC = () => {
+@@ -67,6 +72,16 @@ export const SessionWorkSettings: React.FC = () => {
          ariaLabel={t('settings.openchamber.sessionWork.field.enabled')}
          info={t('settings.openchamber.sessionWork.info')}
        />
@@ -134,10 +125,10 @@ index ea4d05afd..4d17e4a38 100644
          <SettingsFieldRow
            settingsItem="sessions.work-page-size"
 diff --git a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-index 6ec557994..111468564 100644
+index 94969030c..fcf4a6ee1 100644
 --- a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-@@ -1003,8 +1003,8 @@ the muted action color / check in `status.success`, one icon size up because
+@@ -1042,8 +1042,8 @@ the muted action color / check in `status.success`, one icon size up because
  the glyph draws small), quick archive/delete, the menu. Pin/unpin lives in the
  menu only. Touch layouts (`alwaysShowActions`) keep Track / Done in the menu.
  At rest a row in work shows a grey check only while Jev's done hint is
@@ -149,29 +140,37 @@ index 6ec557994..111468564 100644
  (top-level rows), Track / Done (rows that are works, feature on), delete, rename;
  AI rename sits inside the rename editor. Phone rows also show the goal glyph and the permission/question badges
 diff --git a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-index 057082cb8..32cf9c8d8 100644
+index 9f7e61178..5d8bd39d9 100644
 --- a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 +++ b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-@@ -480,6 +480,7 @@ const VisibleSessionProjects: React.FC<VisibleSessionProjectsProps> = ({ topolog
+@@ -460,6 +460,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
      shownProjectOrderRef.current = orderedSectionsForRender.map((section) => section.project.id);
    }, [orderedSectionsForRender]);
    const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
 +  const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
    const showWorkSection = useSessionDisplayStore((state) => state.showWorkSection);
-   const workPageSize = useSessionDisplayStore((state) => state.workPageSize);
-   // A changed page size starts the block over, in the same render: an
-@@ -639,7 +640,8 @@ const VisibleSessionProjects: React.FC<VisibleSessionProjectsProps> = ({ topolog
-     live: liveFacts,
-     planSessionIds,
-     folderByMember,
--  }), [collection.childrenMap, collection.sessionById, folderByMember, liveFacts, planSessionIds, runKeyBySessionId]);
-+    doneHintEnabled: sessionDoneHintEnabled,
-+  }), [collection.childrenMap, collection.sessionById, folderByMember, liveFacts, planSessionIds, runKeyBySessionId, sessionDoneHintEnabled]);
-   // What In work ranks a work by, from the turn and request indexes and the
-   // work's own records.
-   const inWorkAttentionContext = React.useMemo(() => ({
+   const showPinnedSection = useSessionDisplayStore((state) => state.showPinnedSection);
+   const keepPinnedInPlace = useSessionDisplayStore((state) => state.keepPinnedInPlace);
+@@ -634,7 +635,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+     return byMember;
+   }, [foldersMap, topology.projects]);
+   const membership = React.useMemo(() => {
+-    const context = { sessionById: collection.sessionById, childrenMap: collection.childrenMap, runKeyBySessionId, live: liveFacts, planSessionIds, folderByMember };
++    const context = { sessionById: collection.sessionById, childrenMap: collection.childrenMap, runKeyBySessionId, live: liveFacts, planSessionIds, folderByMember, doneHintEnabled: sessionDoneHintEnabled };
+     const factsByKey = new Map<string, SidebarWorkFacts>();
+     return resolveSidebarSectionMembership({
+       sections: visibleSections,
+@@ -652,7 +653,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+       },
+       now: Math.max(activityFilterNow, Date.now()),
+     });
+-  }, [activityFilterNow, collection.childrenMap, collection.sessionById, folderByMember, isPinnedWork, liveFacts, planSessionIds, projectIds, runKeyBySessionId, sectionCandidates, visibleSections]);
++  }, [activityFilterNow, collection.childrenMap, collection.sessionById, folderByMember, isPinnedWork, liveFacts, planSessionIds, projectIds, runKeyBySessionId, sectionCandidates, sessionDoneHintEnabled, visibleSections]);
+   React.useEffect(() => {
+     if (!sectionDraft) return;
+     const count = sectionDraft.grouping === 'project'
 diff --git a/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts b/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
-index 8904a9fa0..50f123a2f 100644
+index 837f7cdef..fa42e289b 100644
 --- a/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
 @@ -8,9 +8,9 @@ const session = (metadata: Session['metadata']): Session => ({
@@ -200,18 +199,18 @@ index 8904a9fa0..50f123a2f 100644
      const before = session({ openchamber: { kind: 'scheduled' } });
      expect(factsFor(before)).toMatchObject({ scheduled: true, lead: false, inWork: false });
 diff --git a/packages/ui/src/components/session/sidebar/sections/workFacts.ts b/packages/ui/src/components/session/sidebar/sections/workFacts.ts
-index cc9073ee9..5ca92b25c 100644
+index bb6d56f6b..70da351d6 100644
 --- a/packages/ui/src/components/session/sidebar/sections/workFacts.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/workFacts.ts
-@@ -66,6 +66,7 @@ type FactsContext = {
+@@ -65,6 +65,7 @@ type FactsContext = {
    live: SidebarLiveFacts;
    planSessionIds: SidebarPlanFacts;
    folderByMember: ReadonlyMap<string, SidebarFolderMembership>;
 +  doneHintEnabled: boolean;
  };
  
- /** Every session of a work, the subagents included, and its top-level ones. */
-@@ -119,7 +120,7 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
+ const collectWorkSessions = (ref: SidebarWorkRef, context: Pick<FactsContext, 'sessionById' | 'childrenMap'>) => {
+@@ -117,7 +118,7 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
      needsAnswer: all.some((session) => context.live.blockingIds.has(session.id)),
      unread: top.some((session) => context.live.unreadIds.has(session.id)),
      failed: top.some((session) => context.live.failedIds.has(session.id)),
@@ -242,10 +241,10 @@ index 69dd838f1..3388ede01 100644
    return { canTrackWork, pinBlocksWork, isInWork, showDoneHint, toggleWork };
  }
 diff --git a/packages/ui/src/hooks/useTraySync.ts b/packages/ui/src/hooks/useTraySync.ts
-index 5826f8dad..b05f185ae 100644
+index 329a7a46d..7736822ba 100644
 --- a/packages/ui/src/hooks/useTraySync.ts
 +++ b/packages/ui/src/hooks/useTraySync.ts
-@@ -345,6 +345,7 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+@@ -347,6 +347,7 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
        live,
        planSessionIds: new Set(),
        folderByMember: new Map(),
@@ -254,10 +253,10 @@ index 5826f8dad..b05f185ae 100644
      return factsContext;
    };
 diff --git a/packages/ui/src/lib/i18n/messages/ar.settings.ts b/packages/ui/src/lib/i18n/messages/ar.settings.ts
-index a041e9c78..5b15daecd 100644
+index 4eabfd436..74e76c397 100644
 --- a/packages/ui/src/lib/i18n/messages/ar.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/ar.settings.ts
-@@ -1154,6 +1154,8 @@ export const settingsDict = {
+@@ -1155,6 +1155,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'عدد الأعمال التي تُفتح بها كتلة "قيد العمل". يعرض زر "عرض المزيد" العدد نفسه مرة أخرى.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'عدد الأعمال المعروضة في "قيد العمل"',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': 'إعادة تعيين الأعمال المعروضة في "قيد العمل"',
@@ -267,10 +266,10 @@ index a041e9c78..5b15daecd 100644
    'settings.openchamber.sessionRetention.tooltip': 'يؤرشف الجلسات غير المؤرشفة أو يحذفها بناءً على آخر نشاط. يحتفظ بآخر 5 جلسات، والجلسة المفتوحة، والجلسات قيد التشغيل، والجلسات المثبّتة. تبقى أيضًا الجلسات في قسم «قيد العمل» ما لم تُضمّنها. تُحفظ الجلسات المؤرشفة. يُحتفظ بالجلسة الأم إذا كان حذفها سيحذف أيضًا جلسة فرعية محمية. عند تشغيل التنظيف التلقائي، لا تُحتسب ضمن المدة الأيام التي يكون فيها OpenChamber مغلقًا أو دون استخدام.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'تفعيل التنظيف التلقائي',
 diff --git a/packages/ui/src/lib/i18n/messages/de.settings.ts b/packages/ui/src/lib/i18n/messages/de.settings.ts
-index 433ce9428..ff36e7a6d 100644
+index 073cd5444..68f57315f 100644
 --- a/packages/ui/src/lib/i18n/messages/de.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/de.settings.ts
-@@ -1113,6 +1113,8 @@ export const settingsDict = {
+@@ -1114,6 +1114,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Wie viele Arbeiten der Block „In Arbeit“ beim Öffnen zeigt. „Mehr anzeigen“ zeigt erneut dieselbe Anzahl.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Anzahl der angezeigten Arbeiten in „In Arbeit“',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': 'Angezeigte Arbeiten in „In Arbeit“ zurücksetzen',
@@ -280,16 +279,17 @@ index 433ce9428..ff36e7a6d 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archiviert oder löscht nicht archivierte Sitzungen anhand ihrer letzten Aktivität. Behält die 5 neuesten Sitzungen, die geöffnete Sitzung sowie laufende und angeheftete Sitzungen. Sitzungen im Bereich „In Arbeit“ bleiben ebenfalls erhalten, sofern Sie sie nicht einbeziehen. Archivierte Sitzungen bleiben erhalten. Eine übergeordnete Sitzung bleibt erhalten, wenn ihre Löschung auch eine geschützte untergeordnete Sitzung löschen würde. Solange die automatische Bereinigung aktiv ist, zählen Tage, an denen OpenChamber geschlossen ist oder nicht benutzt wird, nicht zur Aufbewahrungsdauer.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Automatische Bereinigung aktivieren',
 diff --git a/packages/ui/src/lib/i18n/messages/en.settings.ts b/packages/ui/src/lib/i18n/messages/en.settings.ts
-index 6e79498fb..6a7ab92ed 100644
+index 9eb85221d..1e1778848 100644
 --- a/packages/ui/src/lib/i18n/messages/en.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/en.settings.ts
-@@ -1148,12 +1148,14 @@ export const settingsDict = {
+@@ -1148,13 +1148,15 @@ export const settingsDict = {
    'settings.openchamber.messageSearch.actions.delete': 'Delete index',
    'settings.openchamber.messageSearch.actions.working': 'Working…',
    'settings.openchamber.sessionWork.title': 'Sessions in work',
 -  'settings.openchamber.sessionWork.info': 'A block in the sidebar, under Chats, for the sessions you\'re working in. A session goes there when you send a message in it. By default, it appears only in this block; to keep it in its project too, open "Customize sections…" in the sidebar menu and turn on "Also in projects" on In work. On a phone, turn on "Also show in work under projects" in the sidebar menu. VS Code always shows sessions in their projects. Mark a session done with the check or the session menu. When a turn looks like the end of the work, the check turns grey as a hint.',
 +  'settings.openchamber.sessionWork.info': 'A block in the sidebar, under Chats, for the sessions you\'re working in. A session goes there when you send a message in it. By default, it appears only in this block; to keep it in its project too, open "Customize sections…" in the sidebar menu and turn on "Also in projects" on In work. On a phone, turn on "Also show in work under projects" in the sidebar menu. VS Code always shows sessions in their projects. Mark a session done with the check or the session menu.',
    'settings.openchamber.sessionWork.field.enabled': 'Show sessions in work',
+ 
    'settings.openchamber.sessionWork.field.sessionsShownInWork': 'Works shown in In work',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'How many works the In work block opens with. Show more reveals the same number again.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Number of works shown in In work',
@@ -300,10 +300,10 @@ index 6e79498fb..6a7ab92ed 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archives or deletes unarchived sessions based on last activity. Keeps the 5 most recent sessions, the open session, running sessions and pinned sessions. Sessions in the In work block are kept too unless you include them. Archived sessions are kept. A parent is kept if deleting it would also delete a protected child. While automatic cleanup is on, days when OpenChamber is closed or left untouched don\'t count toward the period.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Enable auto-cleanup',
 diff --git a/packages/ui/src/lib/i18n/messages/es.settings.ts b/packages/ui/src/lib/i18n/messages/es.settings.ts
-index 0ee910ecb..dd2584250 100644
+index 5f3c1c7f7..56c7f08d9 100644
 --- a/packages/ui/src/lib/i18n/messages/es.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/es.settings.ts
-@@ -1122,6 +1122,8 @@ export const settingsDict = {
+@@ -1123,6 +1123,8 @@ export const settingsDict = {
    "settings.openchamber.sessionWork.field.sessionsShownInWorkInfo": "Cuántos trabajos muestra el bloque «En curso» al abrirse. «Mostrar más» revela la misma cantidad otra vez.",
    "settings.openchamber.sessionWork.field.sessionsShownInWorkAria": "Número de trabajos mostrados en «En curso»",
    "settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria": "Restablecer trabajos mostrados en «En curso»",
@@ -313,10 +313,10 @@ index 0ee910ecb..dd2584250 100644
    "settings.openchamber.sessionRetention.tooltip": "Archiva o elimina sesiones no archivadas según su última actividad. Conserva las 5 sesiones más recientes, la sesión abierta, las sesiones en ejecución y las ancladas. Las sesiones del bloque «En curso» también se conservan, salvo que las incluyas. Las sesiones archivadas se conservan. Una sesión principal se conserva si eliminarla también eliminaría una sesión secundaria protegida. Con la limpieza automática activada, los días en que OpenChamber está cerrado o sin usar no cuentan para el periodo.",
    "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Habilitar limpieza automática",
 diff --git a/packages/ui/src/lib/i18n/messages/fr.settings.ts b/packages/ui/src/lib/i18n/messages/fr.settings.ts
-index 055d4bacd..5f3801e9b 100644
+index b5f28a926..b83ed062a 100644
 --- a/packages/ui/src/lib/i18n/messages/fr.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/fr.settings.ts
-@@ -1025,6 +1025,8 @@ export const settingsDict = {
+@@ -1026,6 +1026,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Combien de travaux le bloc « En cours » affiche à l’ouverture. « Afficher plus » en révèle autant à nouveau.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Nombre de travaux affichés dans « En cours »',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': 'Réinitialiser les travaux affichés dans « En cours »',
@@ -326,10 +326,10 @@ index 055d4bacd..5f3801e9b 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archive ou supprime les sessions non archivées selon leur dernière activité. Conserve les 5 sessions les plus récentes, la session ouverte, les sessions en cours d’exécution et les sessions épinglées. Les sessions du bloc « En cours » sont aussi conservées, sauf si vous les incluez. Les sessions archivées sont conservées. Une session parente est conservée si sa suppression supprimerait aussi une session enfant protégée. Quand le nettoyage automatique est activé, les jours où OpenChamber est fermé ou inutilisé ne comptent pas dans la période de conservation.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Activer le nettoyage automatique',
 diff --git a/packages/ui/src/lib/i18n/messages/he.settings.ts b/packages/ui/src/lib/i18n/messages/he.settings.ts
-index dd92378d8..3ff8935ff 100644
+index bbd5c9cef..8f685395f 100644
 --- a/packages/ui/src/lib/i18n/messages/he.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/he.settings.ts
-@@ -1154,6 +1154,8 @@ export const settingsDict = {
+@@ -1155,6 +1155,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'כמה עבודות בלוק "בעבודה" מציג בפתיחה. "הצג עוד" חושף שוב את אותו מספר.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'מספר העבודות המוצגות ב"בעבודה"',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': 'איפוס עבודות מוצגות ב"בעבודה"',
@@ -339,10 +339,10 @@ index dd92378d8..3ff8935ff 100644
    'settings.openchamber.sessionRetention.tooltip': 'מעביר לארכיון או מוחק הפעלות שלא בארכיון לפי הפעילות האחרונה. שומר את 5 ההפעלות האחרונות, את ההפעלה הפתוחה, הפעלות שרצות והפעלות מוצמדות. גם הפעלות באזור „בעבודה” נשמרות, אלא אם כוללים אותן. הפעלות בארכיון נשמרות. הפעלת אב נשמרת אם מחיקתה תמחק גם הפעלת צאצא מוגנת. כשהניקוי האוטומטי פועל, ימים שבהם OpenChamber סגור או לא בשימוש אינם נספרים בתקופה.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'הפעל ניקוי אוטומטי',
 diff --git a/packages/ui/src/lib/i18n/messages/ja.settings.ts b/packages/ui/src/lib/i18n/messages/ja.settings.ts
-index 31ac6b24d..364daab0d 100644
+index 819614548..e35db8bc5 100644
 --- a/packages/ui/src/lib/i18n/messages/ja.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/ja.settings.ts
-@@ -1155,6 +1155,8 @@ export const settingsDict = {
+@@ -1156,6 +1156,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '「作業中」ブロックを開いたときに表示する作業の数です。「さらに表示」で同じ数だけ追加表示します。',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '「作業中」に表示する作業の数',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': '「作業中」に表示する作業をリセット',
@@ -352,10 +352,10 @@ index 31ac6b24d..364daab0d 100644
    'settings.openchamber.sessionRetention.tooltip': '最終アクティビティに基づいて未アーカイブのセッションをアーカイブまたは削除します。最新5件、開いているセッション、実行中のセッション、ピン留めしたセッションは保持されます。「作業中」ブロックのセッションも、含める設定にしない限り保持されます。アーカイブ済みのセッションも保持されます。保護された子セッションまで削除される場合、親セッションは削除されません。自動クリーンアップがオンの間、OpenChamber を閉じている日や使っていない日は保持期間に数えません。',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '自動クリーンアップを有効化',
 diff --git a/packages/ui/src/lib/i18n/messages/ko.settings.ts b/packages/ui/src/lib/i18n/messages/ko.settings.ts
-index bc9fedaaf..270957433 100644
+index 72ced9a3e..d46ef16c2 100644
 --- a/packages/ui/src/lib/i18n/messages/ko.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/ko.settings.ts
-@@ -1122,6 +1122,8 @@ export const settingsDict = {
+@@ -1123,6 +1123,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '"작업 중" 블록을 열 때 표시할 작업 수입니다. "더 보기"를 누르면 같은 수만큼 더 표시합니다.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '"작업 중"에 표시되는 작업 수',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': '"작업 중"에 표시되는 작업 초기화',
@@ -365,10 +365,10 @@ index bc9fedaaf..270957433 100644
    'settings.openchamber.sessionRetention.tooltip': '마지막 활동을 기준으로 보관되지 않은 세션을 보관하거나 삭제합니다. 최근 세션 5개, 열려 있는 세션, 실행 중인 세션과 고정된 세션은 유지됩니다. "작업 중" 영역의 세션도 포함하도록 설정하지 않으면 유지됩니다. 보관된 세션도 유지됩니다. 상위 세션을 삭제하면 보호된 하위 세션도 삭제되는 경우 상위 세션을 유지합니다. 자동 정리가 켜져 있으면 OpenChamber가 닫혀 있거나 사용되지 않은 날은 보존 기간에 포함되지 않습니다.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '자동 정리 활성화',
 diff --git a/packages/ui/src/lib/i18n/messages/nl.settings.ts b/packages/ui/src/lib/i18n/messages/nl.settings.ts
-index 5f30ad310..b54143693 100644
+index cc7f7eb88..5b117d8e1 100644
 --- a/packages/ui/src/lib/i18n/messages/nl.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/nl.settings.ts
-@@ -1155,6 +1155,8 @@ export const settingsDict = {
+@@ -1156,6 +1156,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Hoeveel stuks werk het blok "In bewerking" bij openen toont. "Meer tonen" toont opnieuw hetzelfde aantal.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Aantal getoond werk in "In bewerking"',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': 'Getoond werk in "In bewerking" herstellen',
@@ -378,10 +378,10 @@ index 5f30ad310..b54143693 100644
    'settings.openchamber.sessionRetention.tooltip': 'Archiveert of verwijdert niet-gearchiveerde sessies op basis van de laatste activiteit. Behoudt de 5 meest recente sessies, de geopende sessie, lopende sessies en vastgezette sessies. Sessies in het blok "In bewerking" blijven ook bewaard, tenzij u ze meeneemt. Gearchiveerde sessies blijven behouden. Een bovenliggende sessie blijft behouden als verwijderen daarvan ook een beschermde subsessie zou verwijderen. Zolang automatisch opschonen aan staat, tellen dagen waarop OpenChamber gesloten is of niet wordt gebruikt niet mee voor de bewaartermijn.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Automatisch opschonen aanzetten',
 diff --git a/packages/ui/src/lib/i18n/messages/pl.settings.ts b/packages/ui/src/lib/i18n/messages/pl.settings.ts
-index 72127f5db..a3f2a6c3a 100644
+index 84cb24981..2396457f5 100644
 --- a/packages/ui/src/lib/i18n/messages/pl.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/pl.settings.ts
-@@ -1165,6 +1165,8 @@ export const settingsDict = {
+@@ -1166,6 +1166,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': 'Ile prac blok „W toku” pokazuje po otwarciu. „Pokaż więcej” odsłania ponownie tę samą liczbę.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': 'Liczba prac pokazywanych w „W toku”',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': 'Resetuj prace pokazywane w „W toku”',
@@ -391,10 +391,10 @@ index 72127f5db..a3f2a6c3a 100644
    'settings.openchamber.sessionRetention.toast.archivedCount': 'Zarchiwizowano {count} sesji',
    'settings.openchamber.sessionRetention.toast.deletedCount': 'Usunięto {count} sesji',
 diff --git a/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts b/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts
-index 779a5eaba..0989bd1ab 100644
+index 462c19f85..c5ebe87a9 100644
 --- a/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/pt-BR.settings.ts
-@@ -1122,6 +1122,8 @@ export const settingsDict = {
+@@ -1123,6 +1123,8 @@ export const settingsDict = {
    "settings.openchamber.sessionWork.field.sessionsShownInWorkInfo": "Quantos trabalhos o bloco “Em andamento” mostra ao abrir. “Mostrar mais” revela a mesma quantidade novamente.",
    "settings.openchamber.sessionWork.field.sessionsShownInWorkAria": "Número de trabalhos exibidos em “Em andamento”",
    "settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria": "Redefinir trabalhos exibidos em “Em andamento”",
@@ -404,10 +404,10 @@ index 779a5eaba..0989bd1ab 100644
    "settings.openchamber.sessionRetention.tooltip": "Arquiva ou exclui sessões não arquivadas com base na última atividade. Mantém as 5 sessões mais recentes, a sessão aberta, as sessões em execução e as fixadas. As sessões do bloco 'Em andamento' também ficam, a menos que você as inclua. As sessões arquivadas são mantidas. Uma sessão principal é mantida se sua exclusão também excluir uma sessão filha protegida. Com a limpeza automática ativada, dias em que o OpenChamber fica fechado ou sem uso não contam para o período.",
    "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Ativar limpeza automática",
 diff --git a/packages/ui/src/lib/i18n/messages/tr.settings.ts b/packages/ui/src/lib/i18n/messages/tr.settings.ts
-index b66760d9a..8820f0300 100644
+index 0f248e375..c44e6701f 100644
 --- a/packages/ui/src/lib/i18n/messages/tr.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/tr.settings.ts
-@@ -1127,6 +1127,8 @@ export const settingsDict = {
+@@ -1128,6 +1128,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '"Devam eden" bloğunun açılışta kaç iş göstereceği. "Daha fazla göster" aynı sayıyı yeniden gösterir.',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '"Devam eden" bölümünde gösterilen iş sayısı',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': '"Devam eden" bölümünde gösterilen işleri sıfırla',
@@ -417,10 +417,10 @@ index b66760d9a..8820f0300 100644
    'settings.openchamber.sessionRetention.tooltip': 'Arşivlenmemiş oturumları son etkinliğe göre arşivler veya siler. En yeni 5 oturumu, açık oturumu, çalışan ve sabitlenen oturumları korur. "Devam eden" bölümündeki oturumlar da dahil etmediğiniz sürece korunur. Arşivlenmiş oturumlar korunur. Bir üst oturumun silinmesi korunan bir alt oturumu da silecekse üst oturum korunur. Otomatik temizleme açıkken OpenChamber\'ın kapalı olduğu veya kullanılmadığı günler süreye sayılmaz.',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Otomatik temizlemeyi etkinleştir',
 diff --git a/packages/ui/src/lib/i18n/messages/uk.settings.ts b/packages/ui/src/lib/i18n/messages/uk.settings.ts
-index 33792c158..697ac10a9 100644
+index ffd8b5133..81bb3dbba 100644
 --- a/packages/ui/src/lib/i18n/messages/uk.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/uk.settings.ts
-@@ -1122,6 +1122,8 @@ export const settingsDict = {
+@@ -1123,6 +1123,8 @@ export const settingsDict = {
    "settings.openchamber.sessionWork.field.sessionsShownInWorkInfo": "Скільки робіт блок «У роботі» показує під час відкриття. «Показати більше» відкриває знову ту саму кількість.",
    "settings.openchamber.sessionWork.field.sessionsShownInWorkAria": "Кількість робіт, показаних у блоці «У роботі»",
    "settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria": "Скинути роботи, показані в «У роботі»",
@@ -430,10 +430,10 @@ index 33792c158..697ac10a9 100644
    "settings.openchamber.sessionRetention.tooltip": "Архівує або видаляє неархівовані сесії за часом останньої активності. Зберігає 5 найновіших сесій, відкриту сесію, сесії, що виконуються, і закріплені сесії. Сесії в блоці «В роботі» теж зберігаються, якщо ви їх не включили. Архівні сесії зберігаються. Батьківська сесія залишається, якщо її видалення зачепить захищену дочірню. Поки автоматичне очищення увімкнене, дні, коли OpenChamber закритий або ним не користуються, до періоду не зараховуються.",
    "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Увімкнути автоматичне очищення",
 diff --git a/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts b/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts
-index df374e074..afefa9fe0 100644
+index 3ad3dc7c5..e61dd08d2 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-CN.settings.ts
-@@ -1122,6 +1122,8 @@ export const settingsDict = {
+@@ -1123,6 +1123,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '“进行中”区块打开时显示的工作数量。“显示更多”会再次显示相同数量。',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '“进行中”中显示的工作数量',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': '重置“进行中”中显示的工作',
@@ -443,10 +443,10 @@ index df374e074..afefa9fe0 100644
    'settings.openchamber.sessionRetention.tooltip': '根据最后活动时间归档或删除未归档的会话。保留最近 5 个会话、当前打开的会话、运行中的会话和已置顶的会话。“进行中”区块里的会话也会保留，除非你选择包含它们。已归档的会话会保留。如果删除父会话会同时删除受保护的子会话，则保留父会话。开启自动清理时，OpenChamber 关闭或未使用的日子不计入保留期限。',
    'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '启用自动清理',
 diff --git a/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts b/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts
-index b87a1ae62..dc2e43cc7 100644
+index 6dae2938d..f0370e901 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-TW.settings.ts
-@@ -1119,6 +1119,8 @@ export const settingsDict = {
+@@ -1120,6 +1120,8 @@ export const settingsDict = {
    'settings.openchamber.sessionWork.field.sessionsShownInWorkInfo': '「進行中」區塊開啟時顯示的工作數量。「顯示更多」會再次顯示相同數量。',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkAria': '「進行中」中顯示的工作數量',
    'settings.openchamber.sessionWork.field.sessionsShownInWorkResetAria': '重設「進行中」中顯示的工作',
@@ -545,10 +545,10 @@ index fce002a81..16473a350 100644
  
  function isHintCurrent(session: Session | null | undefined, writtenAt: number | undefined): boolean {
 diff --git a/packages/ui/src/lib/settings/registry.ts b/packages/ui/src/lib/settings/registry.ts
-index 61c5c7b01..6849cee17 100644
+index eb0deb8ac..46420fe4f 100644
 --- a/packages/ui/src/lib/settings/registry.ts
 +++ b/packages/ui/src/lib/settings/registry.ts
-@@ -560,6 +560,7 @@ export const SETTINGS_REGISTRY = {
+@@ -551,6 +551,7 @@ export const SETTINGS_REGISTRY = {
    sessionRecapEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionRecapEnabled', (v) => useUIStore.getState().setSessionRecapEnabled(v)) }),
    sessionSuggestionEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionSuggestionEnabled', (v) => useUIStore.getState().setSessionSuggestionEnabled(v)) }),
    sessionWorkEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionWorkEnabled', (v) => useUIStore.getState().setSessionWorkEnabled(v)) }),
@@ -557,18 +557,12 @@ index 61c5c7b01..6849cee17 100644
    sessionGoalEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionGoalEnabled', (v) => useUIStore.getState().setSessionGoalEnabled(v)) }),
    sessionGoalChecker: field({
 diff --git a/packages/ui/src/lib/settings/search-sidebar-sessions.ts b/packages/ui/src/lib/settings/search-sidebar-sessions.ts
-index de66724cf..2ab4e1045 100644
+index 6954d99c6..345d24b38 100644
 --- a/packages/ui/src/lib/settings/search-sidebar-sessions.ts
 +++ b/packages/ui/src/lib/settings/search-sidebar-sessions.ts
-@@ -1,4 +1,5 @@
- import type { SettingsSearchItem } from './search';
-+import { useUIStore } from '@/stores/useUIStore';
- 
- export const SIDEBAR_SESSION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
-   {
-@@ -15,4 +16,12 @@ export const SIDEBAR_SESSION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
-     descriptionKey: 'settings.openchamber.defaults.field.showSubagentsInfo',
-     keywords: ['subagent', 'sub-agent', 'sidebar', 'hide', 'show', 'children', 'tree'],
+@@ -24,4 +24,12 @@ export const SIDEBAR_SESSION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
+     keywords: ['in work', 'sidebar', 'works', 'sessions', 'shown', 'show more', 'count', 'page', 'page size', 'limit', 'rows'],
+     isAvailable: () => useUIStore.getState().sessionWorkEnabled,
    },
 +  {
 +    id: 'sessions.work-done-hint',
@@ -635,10 +629,10 @@ index bd3cb9656..c3561986a 100644
      set({ sessionReviewOfferEnabled: value });
    },
 diff --git a/packages/ui/src/stores/ui/types.ts b/packages/ui/src/stores/ui/types.ts
-index 0a62437c4..52e865296 100644
+index ad7e26a8e..5f1febbeb 100644
 --- a/packages/ui/src/stores/ui/types.ts
 +++ b/packages/ui/src/stores/ui/types.ts
-@@ -192,6 +192,7 @@ export interface UIStore {
+@@ -190,6 +190,7 @@ export interface UIStore {
    sessionRecapEnabled: boolean;
    sessionSuggestionEnabled: boolean;
    sessionWorkEnabled: boolean;
@@ -646,7 +640,7 @@ index 0a62437c4..52e865296 100644
    sessionReviewOfferEnabled: boolean;
    sessionGoalEnabled: boolean;
    sessionGoalChecker: SessionGoalChecker;
-@@ -468,6 +469,7 @@ export interface UIStore {
+@@ -464,6 +465,7 @@ export interface UIStore {
    setSessionRecapEnabled: (value: boolean) => void;
    setSessionSuggestionEnabled: (value: boolean) => void;
    setSessionWorkEnabled: (value: boolean) => void;
@@ -809,10 +803,10 @@ index cd86aa037..5c4954238 100644
 +  doneHint: settings?.sessionDoneHintEnabled !== false,
  });
 diff --git a/packages/web/server/lib/settings/settings-helpers.test.js b/packages/web/server/lib/settings/settings-helpers.test.js
-index d70e645d4..0bea81025 100644
+index 241a9f732..9a0006b9c 100644
 --- a/packages/web/server/lib/settings/settings-helpers.test.js
 +++ b/packages/web/server/lib/settings/settings-helpers.test.js
-@@ -1067,7 +1067,7 @@ describe('settings registry gate', () => {
+@@ -1068,7 +1068,7 @@ describe('settings registry gate', () => {
      walkthroughModelOverride: 'anthropic/claude', walkthroughModelVariant: 'high', zenModel: 'zen/model', fallbackModel: 'openai/gpt', fallbackVariant: 'high', accountSwitchProviders: ['anthropic'],
      favoriteModels: [{ providerID: 'anthropic', modelID: 'claude' }], hiddenModels: [{ providerID: 'openai', modelID: 'gpt' }], collapsedModelProviders: ['openai'],
      recentModels: [{ providerID: 'anthropic', modelID: 'claude' }], lastSelectedModel: 'anthropic/claude', recentAgents: ['build'], favoriteAgents: ['build'], recentEfforts: { 'anthropic/claude': ['high'] }, lastUsedEfforts: { 'anthropic/claude': 'high', 'openai/gpt-5': null }, providerOrder: ['anthropic'],
@@ -822,10 +816,10 @@ index d70e645d4..0bea81025 100644
      summarizeLastMessage: true, summaryThreshold: 100, summaryLength: 50, maxLastMessageLength: 200, showDeletionDialog: true,
      nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnSubtasks: true, notifyOnCompletion: true, notifyOnPullRequests: true, notifyOnError: true, notifyOnQuestion: true,
 diff --git a/packages/web/server/lib/settings/settings-helpers.ts b/packages/web/server/lib/settings/settings-helpers.ts
-index 63e1e1b8f..a78de91df 100644
+index 82e5c1d6e..b46cbd63d 100644
 --- a/packages/web/server/lib/settings/settings-helpers.ts
 +++ b/packages/web/server/lib/settings/settings-helpers.ts
-@@ -153,7 +153,7 @@ type BooleanSettingsKey =
+@@ -151,7 +151,7 @@ type BooleanSettingsKey =
    | 'referencePreviewCollapseDescription'
    | 'savePastedImagesAsFiles' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
    | 'terminalCloseOnExit' | 'terminalOpenOnProjectAction' | 'sessionRecapEnabled' | 'sessionSuggestionEnabled'
