@@ -1,144 +1,80 @@
 diff --git a/packages/ui/src/components/chat/ChatContainer.tsx b/packages/ui/src/components/chat/ChatContainer.tsx
-index bdf9125a4..baf7eb3bd 100644
+index bdf9125a4..1cba60944 100644
 --- a/packages/ui/src/components/chat/ChatContainer.tsx
 +++ b/packages/ui/src/components/chat/ChatContainer.tsx
-@@ -43,6 +43,9 @@ import { useColumnTurnNavigation } from './column/useColumnTurnNavigation';
+@@ -43,6 +43,8 @@ import { useColumnTurnNavigation } from './column/useColumnTurnNavigation';
  import { useComposerPresentation } from './column/useComposerPresentation';
  import { useStatusOverlayHeight } from './column/useStatusOverlayHeight';
  import { useWorkStatusPlacement } from './column/useWorkStatusPlacement';
++import { useReplyStartNavigation } from './column/useReplyStartNavigation';
 +import { ScrollToReplyStartAction } from './components/ScrollToBottomButton';
-+import { deriveMessageRole } from './message/messageRole';
-+import { isEmptyTextPart } from './message/partUtils';
  
  type ChatContainerProps = {
      active?: boolean;
-@@ -261,6 +264,102 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
+@@ -261,6 +263,33 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
          timelineController,
          scrollRef,
      });
-+    // Replies in the rendered window: the pill's up arrow walks back to the
-+    // nearest one whose prose start sits above the viewport. Steps that only
-+    // ran tools are not replies a reader wants to land on.
-+    const replyStartMessageIds = React.useMemo(() => {
-+        const records = timelineController.renderedMessages;
-+        const ids: string[] = [];
-+        for (const record of records) {
-+            if (!record || deriveMessageRole(record.info).role !== 'assistant') {
-+                continue;
-+            }
-+            if (!record.parts.some((part) => part.type === 'text' && !isEmptyTextPart(part))) {
-+                continue;
-+            }
-+            ids.push(record.info.id);
-+        }
-+        return ids;
-+    }, [timelineController.renderedMessages]);
-+    // The nearest reply start above the visible content top. Measured on
-+    // scroll and on every layout change that does not scroll (a sticky-header
-+    // toggle, a resize, a row measured), so the arrow points at what is on
-+    // screen, and resolved again at click time: after the list replaces its
-+    // row estimates the cached id is a frame behind.
-+    const [replyJumpTargetId, setReplyJumpTargetId] = React.useState<string | null>(null);
-+    const replyJumpScheduleRef = React.useRef<(() => void) | null>(null);
-+    React.useEffect(() => {
-+        if (!scrollNode || replyStartMessageIds.length === 0) {
-+            setReplyJumpTargetId(null);
-+            return;
-+        }
-+        let frame = 0;
-+        const measure = () => {
-+            frame = 0;
-+            const target = messageListRef.current?.findPreviousReplyStart(replyStartMessageIds) ?? null;
-+            setReplyJumpTargetId((current) => (current === target ? current : target));
-+        };
-+        const schedule = () => {
-+            if (frame) {
-+                return;
-+            }
-+            frame = window.requestAnimationFrame(measure);
-+        };
-+        replyJumpScheduleRef.current = schedule;
-+        measure();
-+        scrollNode.addEventListener('scroll', schedule, { passive: true });
-+        const resizeObserver = globalThis.ResizeObserver
-+            ? new globalThis.ResizeObserver(schedule)
-+            : null;
-+        resizeObserver?.observe(scrollNode);
-+        return () => {
-+            window.cancelAnimationFrame(frame);
-+            scrollNode.removeEventListener('scroll', schedule);
-+            resizeObserver?.disconnect();
-+            if (replyJumpScheduleRef.current === schedule) replyJumpScheduleRef.current = null;
-+        };
-+    }, [scrollNode, replyStartMessageIds, stickyUserHeader]);
-+    const remeasureReplyJumpOnListMetrics = React.useCallback(
-+        (metrics: { readonly headerSize: number; readonly footerSize: number }) => {
-+            replyJumpScheduleRef.current?.();
-+            onListMetricsChange(metrics);
-+        },
-+        [onListMetricsChange],
-+    );
-+    const scrollToPreviousReplyStart = React.useCallback(() => {
-+        // Resolved here, not read from state: the cached id is measured on a
-+        // frame the list may have moved since (it replaces row estimates as
-+        // rows mount), and a stale id sends the reader to an older reply. The
-+        // cached id is only the fallback for a list that cannot answer at all.
-+        const list = messageListRef.current;
-+        const target = list ? list.findPreviousReplyStart(replyStartMessageIds) : replyJumpTargetId;
-+        if (!target) {
-+            return;
-+        }
-+        // Instant, like the prompt navigator: a long smooth scroll through a
-+        // virtualized timeline is cancelled by row remounts and lands mid-way.
-+        // The jump releases live follow like a gesture, then the aligner puts
-+        // the prose itself under the top edge, past the tool rows.
-+        onManualNavigation();
-+        list?.scrollToReplyStart(target, { behavior: 'auto' });
-+    }, [onManualNavigation, replyJumpTargetId, replyStartMessageIds]);
-+
-+    // One arrow at a time. At the live edge the status chip sits over the pill,
-+    // so while it draws a label the chip carries the arrow; away from the edge
-+    // the chip fades and the pill owns both arrows. The two gates are
-+    // exclusive on `showScrollToBottom`, and the faded chip never holds a
-+    // focusable, invisible arrow.
-+    const replyStartInChip = Boolean(replyJumpTargetId)
-+        && sessionIsWorking
-+        && !timelineController.showScrollToBottom
-+        && !userOwnsScroll;
-+    const replyStartInPill = Boolean(replyJumpTargetId) && timelineController.showScrollToBottom;
++    const {
++        onListMetricsChange: onListMetricsChangeWithReplyStart,
++        scrollToPreviousReplyStart,
++        scrollFromChip,
++        resumeToLatest,
++        replyStartInChip,
++        replyStartInPill,
++        pillTakesFocus,
++        onPillFocusTaken,
++    } = useReplyStartNavigation({
++        scrollNode,
++        messageListRef,
++        renderedMessages: timelineController.renderedMessages,
++        stickyUserHeader,
++        sessionIsWorking,
++        showScrollToBottom: timelineController.showScrollToBottom,
++        userOwnsScroll,
++        onListMetricsChange,
++        onManualNavigation,
++        onResumeToLatest: navigation.resumeToLatest,
++    });
 +    const replyStartAction = React.useMemo(() => (
 +        replyStartInChip
-+            ? <ScrollToReplyStartAction onClick={scrollToPreviousReplyStart} />
++            ? <ScrollToReplyStartAction onClick={scrollFromChip} />
 +            : undefined
-+    ), [replyStartInChip, scrollToPreviousReplyStart]);
++    ), [replyStartInChip, scrollFromChip]);
 +
      const { authSessionExpired, spaceStopped, isSessionHydrating, retrySessionLoad } = useColumnSessionLoad({
          active,
          currentSessionId,
-@@ -338,7 +437,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
+@@ -338,7 +367,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
              registerList={registerList}
              captureOutgoingPosition={captureOutgoingPosition}
              onIsAtEndChange={onIsAtEndChange}
 -            onListMetricsChange={onListMetricsChange}
-+            onListMetricsChange={remeasureReplyJumpOnListMetrics}
++            onListMetricsChange={onListMetricsChangeWithReplyStart}
              onTimelineDataChange={onTimelineDataChange}
              messageListRef={messageListRef}
              renderedMessages={timelineController.renderedMessages}
-@@ -430,6 +529,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
-                         onResumeToLatest={navigation.resumeToLatest}
+@@ -427,9 +456,13 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
+                         showRiders={!draftLayoutVisible && !isDesktopExpandedInput && sessionMessages.length > 0}
+                         showScrollToBottom={timelineController.showScrollToBottom}
+                         sessionIsWorking={sessionIsWorking}
+-                        onResumeToLatest={navigation.resumeToLatest}
++                        onResumeToLatest={resumeToLatest}
                          userOwnsScroll={userOwnsScroll}
                          onStatusOverlayNode={onStatusOverlayNode}
 +                        onScrollToReplyStart={replyStartInPill ? scrollToPreviousReplyStart : undefined}
 +                        replyStartAction={replyStartAction}
++                        pillTakesFocus={pillTakesFocus}
++                        onPillFocusTaken={onPillFocusTaken}
                          promptReadOnly={promptReadOnly}
                          messageSelectionActive={messageSelectionActive}
                          currentSessionId={currentSessionId}
 diff --git a/packages/ui/src/components/chat/MessageList.replyStart.test.tsx b/packages/ui/src/components/chat/MessageList.replyStart.test.tsx
 new file mode 100644
-index 000000000..1c09341c1
+index 000000000..f2fded2e9
 --- /dev/null
 +++ b/packages/ui/src/components/chat/MessageList.replyStart.test.tsx
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,277 @@
 +import { expect, test } from 'bun:test';
 +import React, { act } from 'react';
 +import { createRoot } from 'react-dom/client';
@@ -154,6 +90,8 @@ index 000000000..1c09341c1
 +import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 +import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 +import type { RuntimeAPIs } from '@/lib/api/types';
++import type { AssistantFinish, Part } from '@/lib/opencode/model';
++import { useUIStore } from '@/stores/useUIStore';
 +
 +// Bun does not implement Vite's worker URL imports.
 +plugin({
@@ -169,33 +107,48 @@ index 000000000..1c09341c1
 +
 +const SESSION = 'reply-start-navigation';
 +
++const prompt = (userId: string, created: number): ChatMessageEntry => ({
++    info: { id: userId, sessionID: SESSION, role: 'user', time: { created } },
++    parts: [{ id: `${userId}-prompt`, sessionID: SESSION, messageID: userId, type: 'text', text: 'Question' }],
++});
++
++const reply = (replyId: string, created: number, parts: (messageId: string) => Part[], finish: AssistantFinish = 'stop'): ChatMessageEntry => ({
++    info: {
++        id: replyId,
++        sessionID: SESSION,
++        role: 'assistant',
++        agent: 'build',
++        providerID: 'mock',
++        modelID: 'mock',
++        finish,
++        time: { created, completed: created + 1 },
++    },
++    parts: parts(replyId),
++});
++
++const answer = (text = 'Answer') => (messageId: string): Part[] => [
++    { id: `${messageId}-text`, sessionID: SESSION, messageID: messageId, type: 'text', text, time: { start: 1, end: 2 } },
++];
++
++const read = (messageId: string, index = 0): Part => ({
++    id: `${messageId}-read-${index}`, sessionID: SESSION, messageID: messageId, type: 'tool', tool: 'read', callID: `${messageId}-call-${index}`,
++    state: { status: 'completed', input: { filePath: `/repo/notes-${index}.md` }, output: 'notes', metadata: {}, time: { start: 1, end: 2 } },
++});
++
++const toolsThenAnswer = (messageId: string): Part[] => [read(messageId, 0), read(messageId, 1), ...answer()(messageId)];
++
++const answerAroundTools = (messageId: string): Part[] => [
++    ...answer('First')(messageId),
++    read(messageId, 0),
++    read(messageId, 1),
++    { id: `${messageId}-more`, sessionID: SESSION, messageID: messageId, type: 'text', text: 'More', time: { start: 1, end: 2 } },
++];
++
 +// Two turns, each a prompt row and a reply row with prose.
-+const messages = (): ChatMessageEntry[] => {
-+    const turn = (prefix: string, created: number): ChatMessageEntry[] => {
-+        const userId = `${prefix}-user`;
-+        const replyId = `${prefix}-reply`;
-+        return [
-+            {
-+                info: { id: userId, sessionID: SESSION, role: 'user', time: { created } },
-+                parts: [{ id: `${prefix}-prompt`, sessionID: SESSION, messageID: userId, type: 'text', text: 'Question' }],
-+            },
-+            {
-+                info: {
-+                    id: replyId,
-+                    sessionID: SESSION,
-+                    role: 'assistant',
-+                    agent: 'build',
-+                    providerID: 'mock',
-+                    modelID: 'mock',
-+                    finish: 'stop',
-+                    time: { created: created + 1, completed: created + 2 },
-+                },
-+                parts: [{ id: `${replyId}-text`, sessionID: SESSION, messageID: replyId, type: 'text', text: 'Answer' }],
-+            },
-+        ];
-+    };
-+    return [...turn('older', 1), ...turn('newer', 10)];
-+};
++const messages = (newerReply: (messageId: string) => Part[] = answer()): ChatMessageEntry[] => [
++    prompt('older-user', 1), reply('older-reply', 2, answer()),
++    prompt('newer-user', 10), reply('newer-reply', 11, newerReply),
++];
 +
 +const stubRect = (element: Element, top: number, height = 320): void => {
 +    const rect = {
@@ -212,7 +165,7 @@ index 000000000..1c09341c1
 +    Object.defineProperty(element, 'getBoundingClientRect', { value: () => rect, configurable: true });
 +};
 +
-+const start = async () => {
++const start = async (entries: ChatMessageEntry[] = messages()) => {
 +    const dom = new Window({ url: 'https://app.test' });
 +    const values = {
 +        window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element,
@@ -257,7 +210,7 @@ index 000000000..1c09341c1
 +                                <MessageList
 +                                    ref={ref}
 +                                    sessionKey={SESSION}
-+                                    messages={messages()}
++                                    messages={entries}
 +                                    isLoadingOlder={false}
 +                                    scrollContainerProps={{ 'data-scrollbar': 'chat' }}
 +                                />
@@ -287,6 +240,11 @@ index 000000000..1c09341c1
 +        stubRect(prose, proseTop, 200);
 +    };
 +    const placeRow = (messageId: string, top: number): void => stubRect(row(messageId), top);
++    const settle = async () => {
++        for (let index = 0; index < 5; index += 1) {
++            await act(async () => { await new Promise<void>((resolve) => dom.setTimeout(resolve, 0)); });
++        }
++    };
 +    const done = async () => {
 +        await act(async () => root.unmount());
 +        globalThis.fetch = originalFetch;
@@ -296,20 +254,20 @@ index 000000000..1c09341c1
 +        }
 +        await dom.happyDOM.close();
 +    };
-+    return { ref, row, placeReply, placeRow, done };
++    return { ref, row, placeReply, placeRow, settle, container, done };
 +};
 +
 +test('a reply whose first row is virtualized out is the target while its slice row is at the top', async () => {
-+    const { ref, row, placeReply, placeRow, done } = await start();
++    const { ref, placeReply, placeRow, container, done } = await start(messages(answerAroundTools));
 +    try {
-+        // The reader is two screens into the newer reply: both prompts and the
-+        // older reply are above the top, the newer reply's own first row is out
-+        // of the list, and only a slice row of it sits at the content top.
-+        placeRow('older-user', -1400);
++        // The reader is two screens into the newer reply: the newer prompt and
++        // the older reply are above the top, the newer reply's own first row is
++        // out of the list, and only a later slice row of it sits at the content top.
 +        placeReply('older-reply', -1100);
 +        placeRow('newer-user', -700);
-+        const slice = row('newer-reply');
-+        slice.setAttribute('data-message-slice', '1');
++        const [first, slice] = container.querySelectorAll<HTMLElement>('[data-message-id="newer-reply"]');
++        if (!first || slice?.getAttribute('data-message-slice') !== 'newer-reply-more:0') throw new Error('Missing reply slices');
++        first.removeAttribute('data-message-id');
 +        stubRect(slice, -100);
 +
 +        expect(ref.current?.findPreviousReplyStart(['older-reply', 'newer-reply'])).toBe('newer-reply');
@@ -353,8 +311,49 @@ index 000000000..1c09341c1
 +        await done();
 +    }
 +});
++
++test('a reply whose answer follows its tool call in the same message starts at that answer', async () => {
++    const { ref, row, placeReply, placeRow, done } = await start(messages(toolsThenAnswer));
++    try {
++        // Grouped activity closes the tool group, so the answer is the
++        // message's only row and that row continues from the tool call.
++        expect(row('newer-reply').getAttribute('data-message-slice')).toBe('newer-reply-text:0');
++        placeRow('older-user', -1400);
++        placeReply('older-reply', -1100);
++        placeRow('newer-user', -700);
++        placeReply('newer-reply', -100);
++
++        expect(ref.current?.findPreviousReplyStart(['older-reply', 'newer-reply'])).toBe('newer-reply');
++    } finally {
++        await done();
++    }
++});
++
++test('a direct jump to a reply folded into a turn opens the fold', async () => {
++    useUIStore.setState({ activityRenderMode: 'collapsed' });
++    const { ref, settle, container, done } = await start([
++        prompt('older-user', 1), reply('older-reply', 2, answer()),
++        prompt('newer-user', 10),
++        reply('newer-step', 11, (messageId) => [...answer('Reading the notes')(messageId), read(messageId)], 'tool-calls'),
++        reply('newer-reply', 13, answer()),
++    ]);
++    try {
++        expect(container.querySelector('[data-message-id="newer-step"]')).toBeNull();
++        expect(ref.current?.findPreviousReplyStart(['older-reply', 'newer-step', 'newer-reply'])).not.toBe('newer-step');
++
++        let landed: boolean | undefined;
++        await act(async () => { landed = ref.current?.scrollToReplyStart('newer-step'); });
++        await settle();
++
++        expect(landed).toBe(true);
++        expect(container.querySelector('[data-message-id="newer-step"] [data-message-text-export-source]')).not.toBeNull();
++    } finally {
++        useUIStore.setState({ activityRenderMode: 'grouped' });
++        await done();
++    }
++});
 diff --git a/packages/ui/src/components/chat/StatusRow.tsx b/packages/ui/src/components/chat/StatusRow.tsx
-index 53123dce6..304dc226a 100644
+index 53123dce6..0770607f1 100644
 --- a/packages/ui/src/components/chat/StatusRow.tsx
 +++ b/packages/ui/src/components/chat/StatusRow.tsx
 @@ -1,4 +1,5 @@
@@ -363,17 +362,15 @@ index 53123dce6..304dc226a 100644
  import { useChatSessionSelection } from './chatColumnSession';
  import { WorkingPlaceholder } from "./message/parts/WorkingPlaceholder";
  import { BackgroundWorkButton } from "./components/BackgroundWorkButton";
-@@ -18,6 +19,9 @@ interface StatusRowProps {
+@@ -18,6 +19,7 @@ interface StatusRowProps {
    modelName?: string | null;
    providerId?: string | null;
    onBackground?: () => void;
-+  /** Drawn inside the chip ahead of the status, for an action the chip takes
-+      over while it is the floating control at the live edge. */
 +  leadingAction?: React.ReactNode;
  }
  
  export const StatusRow: React.FC<StatusRowProps> = ({
-@@ -31,6 +35,7 @@ export const StatusRow: React.FC<StatusRowProps> = ({
+@@ -31,6 +33,7 @@ export const StatusRow: React.FC<StatusRowProps> = ({
    modelName,
    providerId,
    onBackground,
@@ -381,58 +378,35 @@ index 53123dce6..304dc226a 100644
  }) => {
    const currentSessionId = useChatSessionSelection().sessionId;
  
-@@ -45,7 +50,31 @@ export const StatusRow: React.FC<StatusRowProps> = ({
+@@ -45,7 +48,13 @@ export const StatusRow: React.FC<StatusRowProps> = ({
      <div
        style={STATUS_ROW_CONTAINER_STYLE}
      >
 -      <div className="oc-surface-floating inline-flex w-max max-w-full items-center gap-2 h-7 whitespace-nowrap rounded-full [corner-shape:round] ps-1.5 pe-2">
-+      {/* 28px, the toolbar control height, shared with the scroll-to-bottom
-+          pill that takes over this label away from the live edge. min-h, not
-+          h: on a phone the touch-target floor grows the arrow inside it to
-+          36px, and the chip must grow with the arrow the way the pill does. */}
-+      {/* The chip lives here, not on the container: the root above is
-+          an inline-size query container, whose width ignores its children —
-+          a shrink-to-fit wrapper around it always collapsed to zero. */}
-+      {/* Same start inset the arrow slot gives the icon: 1px border + 6px.
-+          The logo box is 16px like the arrow icon, its mark normalized in
-+          WorkingPlaceholder, so the visible marks land on the same line.
-+          pe-2 evens out the far side: text glyph to edge lands ~10px, the
-+          same optical gap as the start. */}
 +      <div
 +        className={cn(
 +          "oc-surface-floating inline-flex w-max max-w-full items-center gap-2 min-h-7 whitespace-nowrap rounded-full [corner-shape:round] pe-2",
-+          // The arrow slot sits at the chip's edge the way it does in the
-+          // scroll pill, so the icon lands on the same line in both.
 +          leadingAction ? "ps-0" : "ps-1.5",
 +        )}
 +      >
 +        {leadingAction}
-+        {/* overflow-x-clip: hiding one axis turns the other into `auto`, and a
-+            sub-pixel overshoot of the label (zoom, font metrics) gave the chip
-+            its own scrollbar. Clipping both axes cut descenders off at the
-+            label's 16px line box, so only the width is clipped. */}
          <div className="flex items-center min-w-0 gap-2 overflow-x-clip">
            {shouldRenderPlaceholder ? (
              <WorkingPlaceholder
 diff --git a/packages/ui/src/components/chat/StatusRowContainer.tsx b/packages/ui/src/components/chat/StatusRowContainer.tsx
-index 6bd643317..f3a7afcbe 100644
+index 6bd643317..5584f8b5c 100644
 --- a/packages/ui/src/components/chat/StatusRowContainer.tsx
 +++ b/packages/ui/src/components/chat/StatusRowContainer.tsx
-@@ -7,7 +7,12 @@ import { useConfigStore } from '@/stores/useConfigStore';
+@@ -7,7 +7,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
  import { getProviderModelDisplayName } from '@/lib/modelDisplay';
  import { StatusRow } from './StatusRow';
  
 -export const StatusRowContainer: React.FC = React.memo(() => {
-+/**
-+ * Status row wrapper.
-+ * Uses the dedicated assistant status hook so the row keeps accurate live activity
-+ * labels while still limiting subscriptions to the active assistant message.
-+ */
 +export const StatusRowContainer: React.FC<{ leadingAction?: React.ReactNode }> = React.memo(({ leadingAction }) => {
      const { activeModel, working } = useAssistantStatus();
      const currentAgentName = useConfigStore((state) => state.currentAgentName);
      const providers = useConfigStore((state) => state.providers);
-@@ -40,6 +45,7 @@ export const StatusRowContainer: React.FC = React.memo(() => {
+@@ -40,6 +40,7 @@ export const StatusRowContainer: React.FC = React.memo(() => {
              modelName={modelDisplayName}
              providerId={activeModel?.providerId ?? null}
              onBackground={working.canBackground ? backgroundWork : undefined}
@@ -454,7 +428,7 @@ index c3be5d8f2..e067f019d 100644
      const emptyIdleGuard = 'if (messageCount === 0 && !sessionIsWorking)';
      const emptyIdleReturn = sessionPlaceholderSource.indexOf(emptyIdleGuard);
 diff --git a/packages/ui/src/components/chat/column/ComposerSlot.tsx b/packages/ui/src/components/chat/column/ComposerSlot.tsx
-index c6b68cdff..1589e2941 100644
+index c6b68cdff..f20c149d5 100644
 --- a/packages/ui/src/components/chat/column/ComposerSlot.tsx
 +++ b/packages/ui/src/components/chat/column/ComposerSlot.tsx
 @@ -25,11 +25,18 @@ const ComposerRiders: React.FC<{
@@ -464,16 +438,16 @@ index c6b68cdff..1589e2941 100644
 -}> = ({ showScrollToBottom, sessionIsWorking, onResumeToLatest, userOwnsScroll, onStatusOverlayNode }) => (
 +    onScrollToReplyStart?: () => void;
 +    replyStartAction?: React.ReactNode;
-+}> = ({ showScrollToBottom, sessionIsWorking, onResumeToLatest, userOwnsScroll, onStatusOverlayNode, onScrollToReplyStart, replyStartAction }) => (
++    pillTakesFocus: boolean;
++    onPillFocusTaken: () => void;
++}> = ({ showScrollToBottom, sessionIsWorking, onResumeToLatest, userOwnsScroll, onStatusOverlayNode, onScrollToReplyStart, replyStartAction, pillTakesFocus, onPillFocusTaken }) => (
      <div className="oc-composer-riders absolute bottom-full inset-x-0" data-composer-riders="true">
          <ScrollToBottomButton
              visible={showScrollToBottom}
-+            // The pill only ever draws while it is away from the live edge: at
-+            // the edge the chip carries the arrow, and an arrow there painted
-+            // over the transcript whenever a dock raised the composer band.
-+            awayFromLiveEdge={showScrollToBottom}
              working={sessionIsWorking}
 +            onScrollToReplyStart={onScrollToReplyStart}
++            takeFocus={pillTakesFocus}
++            onFocusTaken={onPillFocusTaken}
              onClick={onResumeToLatest}
          />
          <div
@@ -486,52 +460,149 @@ index c6b68cdff..1589e2941 100644
                  </div>
              </div>
          </div>
-@@ -114,6 +121,8 @@ export const ComposerSlot: React.FC<{
+@@ -114,6 +121,10 @@ export const ComposerSlot: React.FC<{
      onResumeToLatest: () => void;
      userOwnsScroll: boolean;
      onStatusOverlayNode: (node: HTMLDivElement | null) => void;
 +    onScrollToReplyStart?: () => void;
 +    replyStartAction?: React.ReactNode;
++    pillTakesFocus: boolean;
++    onPillFocusTaken: () => void;
      promptReadOnly: boolean;
      messageSelectionActive: boolean;
      currentSessionId: string | null;
-@@ -138,6 +147,8 @@ export const ComposerSlot: React.FC<{
+@@ -138,6 +149,10 @@ export const ComposerSlot: React.FC<{
      onResumeToLatest,
      userOwnsScroll,
      onStatusOverlayNode,
 +    onScrollToReplyStart,
 +    replyStartAction,
++    pillTakesFocus,
++    onPillFocusTaken,
      promptReadOnly,
      messageSelectionActive,
      currentSessionId,
-@@ -170,6 +181,8 @@ export const ComposerSlot: React.FC<{
+@@ -170,6 +185,10 @@ export const ComposerSlot: React.FC<{
                  showScrollToBottom={showScrollToBottom}
                  sessionIsWorking={sessionIsWorking}
                  onResumeToLatest={onResumeToLatest}
 +                onScrollToReplyStart={onScrollToReplyStart}
 +                replyStartAction={replyStartAction}
++                pillTakesFocus={pillTakesFocus}
++                onPillFocusTaken={onPillFocusTaken}
                  userOwnsScroll={userOwnsScroll}
                  onStatusOverlayNode={onStatusOverlayNode}
              />
+diff --git a/packages/ui/src/components/chat/column/useReplyStartNavigation.ts b/packages/ui/src/components/chat/column/useReplyStartNavigation.ts
+new file mode 100644
+index 000000000..9f7af71a0
+--- /dev/null
++++ b/packages/ui/src/components/chat/column/useReplyStartNavigation.ts
+@@ -0,0 +1,86 @@
++import React from 'react';
++import { useReplyStartTarget } from '@/hooks/useReplyStartTarget';
++import { dispatchNavigationRelease } from '../lib/scroll/timelineScrollIntent';
++import type { MessageListHandle } from '../MessageList';
++import type { ChatMessageEntry } from '../lib/turns/types';
++import { deriveMessageRole } from '../message/messageRole';
++import { isEmptyTextPart } from '../message/partUtils';
++
++type ListMetrics = { readonly headerSize: number; readonly footerSize: number };
++
++const replyIds = (records: readonly ChatMessageEntry[]): string[] => {
++    const ids: string[] = [];
++    for (const record of records) {
++        if (!record || deriveMessageRole(record.info).role !== 'assistant') continue;
++        if (!record.parts.some((part) => part.type === 'text' && !isEmptyTextPart(part))) continue;
++        ids.push(record.info.id);
++    }
++    return ids;
++};
++
++export const useReplyStartNavigation = ({
++    scrollNode,
++    messageListRef,
++    renderedMessages,
++    stickyUserHeader,
++    sessionIsWorking,
++    showScrollToBottom,
++    userOwnsScroll,
++    onListMetricsChange,
++    onManualNavigation,
++    onResumeToLatest,
++}: {
++    scrollNode: HTMLElement | null;
++    messageListRef: React.RefObject<MessageListHandle | null>;
++    renderedMessages: readonly ChatMessageEntry[];
++    stickyUserHeader: boolean;
++    sessionIsWorking: boolean;
++    showScrollToBottom: boolean;
++    userOwnsScroll: boolean;
++    onListMetricsChange: (metrics: ListMetrics) => void;
++    onManualNavigation: () => void;
++    onResumeToLatest: () => void;
++}) => {
++    const replyIdsKey = React.useMemo(() => replyIds(renderedMessages).join('\n'), [renderedMessages]);
++    const replyStartMessageIds = React.useMemo(() => (replyIdsKey ? replyIdsKey.split('\n') : []), [replyIdsKey]);
++    const { targetId, remeasure } = useReplyStartTarget({
++        scrollNode,
++        messageListRef,
++        replyStartMessageIds,
++        stickyUserHeader,
++    });
++    const remeasureOnListMetrics = React.useCallback((metrics: ListMetrics) => {
++        remeasure();
++        onListMetricsChange(metrics);
++    }, [onListMetricsChange, remeasure]);
++    const [pillTakesFocus, setPillTakesFocus] = React.useState(false);
++    const scrollToPreviousReplyStart = React.useCallback((): boolean => {
++        const list = messageListRef.current;
++        const target = list?.findPreviousReplyStart(replyStartMessageIds);
++        if (!list || !target) return false;
++        onManualNavigation();
++        return list.scrollToReplyStart(target, { behavior: 'auto' });
++    }, [messageListRef, onManualNavigation, replyStartMessageIds]);
++    const scrollFromChip = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
++        if (scrollToPreviousReplyStart() && event.detail === 0) setPillTakesFocus(true);
++    }, [scrollToPreviousReplyStart]);
++    const onPillFocusTaken = React.useCallback(() => setPillTakesFocus(false), []);
++    const resumeToLatest = React.useCallback(() => {
++        if (scrollNode) dispatchNavigationRelease(scrollNode);
++        setPillTakesFocus(false);
++        onResumeToLatest();
++    }, [onResumeToLatest, scrollNode]);
++
++    const replyStartInChip = Boolean(targetId) && sessionIsWorking && !showScrollToBottom && !userOwnsScroll;
++    const replyStartInPill = Boolean(targetId) && showScrollToBottom;
++    return {
++        onListMetricsChange: remeasureOnListMetrics,
++        scrollToPreviousReplyStart,
++        scrollFromChip,
++        resumeToLatest,
++        replyStartInChip,
++        replyStartInPill,
++        pillTakesFocus,
++        onPillFocusTaken,
++    };
++};
 diff --git a/packages/ui/src/components/chat/components/ScrollToBottomButton.tsx b/packages/ui/src/components/chat/components/ScrollToBottomButton.tsx
-index 1e1cf68b1..a5b3002b6 100644
+index 1e1cf68b1..99f4f4281 100644
 --- a/packages/ui/src/components/chat/components/ScrollToBottomButton.tsx
 +++ b/packages/ui/src/components/chat/components/ScrollToBottomButton.tsx
-@@ -34,6 +34,30 @@ const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }
+@@ -34,6 +34,29 @@ const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }
      );
  };
  
-+/**
-+ * The pill's other end: back to the start of the previous reply, for a reader
-+ * who scrolled past it. Sits beside the down arrow in the same surface so both
-+ * jumps stay one floating control.
-+ */
-+export const ScrollToReplyStartAction: React.FC<{ onClick: () => void }> = ({ onClick }) => {
++export const ScrollToReplyStartAction: React.FC<{
++    onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
++    buttonRef?: React.Ref<HTMLButtonElement>;
++}> = ({ onClick, buttonRef }) => {
 +    const { t } = useI18n();
 +    return (
 +        <Tooltip>
 +            <TooltipTrigger asChild>
 +                <button
++                    ref={buttonRef}
 +                    type="button"
 +                    onClick={onClick}
 +                    aria-label={t('chat.scrollToReplyStart.aria')}
@@ -548,50 +619,71 @@ index 1e1cf68b1..a5b3002b6 100644
  const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
      const { activeModel, working } = useAssistantStatus();
      const providers = useConfigStore((state) => state.providers);
-@@ -61,12 +85,30 @@ const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
- };
- 
+@@ -63,10 +86,47 @@ const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
  interface ScrollToBottomButtonProps {
-+    /** The reader left the live edge, so the pill is on screen. At the live
-+        edge it stays out of the way: the floating status row carries the way
-+        back there while the session works, and nothing when it is idle. */
      visible: boolean;
-+    /** The reader left the live edge, so the down arrow and its status label
-+        apply. At the live edge the floating status row still carries them. */
-+    awayFromLiveEdge: boolean;
-+    /** The session is still streaming: the pill carries the status label
-+        while the floating status row is hidden away from the live edge. */
      working?: boolean;
-+    /** Absent when no reply start sits above the viewport, or while the status
-+        chip carries the same arrow at the live edge: the arrow always moves
-+        up, landing on the reply the reader has already scrolled past. */
 +    onScrollToReplyStart?: () => void;
++    takeFocus?: boolean;
++    onFocusTaken?: () => void;
      onClick: () => void;
  }
  
 -const ScrollToBottomButton: React.FC<ScrollToBottomButtonProps> = ({ visible, working = false, onClick }) => {
 +const ScrollToBottomButton: React.FC<ScrollToBottomButtonProps> = ({
 +    visible,
-+    awayFromLiveEdge,
 +    working = false,
 +    onScrollToReplyStart,
++    takeFocus = false,
++    onFocusTaken,
 +    onClick,
 +}) => {
++    const focusedReplyStartLeft = React.useRef(false);
++    const trackReplyStartFocus = React.useCallback((button: HTMLButtonElement | null) => {
++        if (!button) return;
++        focusedReplyStartLeft.current = false;
++        return () => {
++            focusedReplyStartLeft.current = document.activeElement === button;
++        };
++    }, []);
++    const keepFocusInPill = React.useCallback((pill: HTMLDivElement | null) => {
++        if (!pill) return;
++        const replyStartLeft = focusedReplyStartLeft.current;
++        focusedReplyStartLeft.current = false;
++        if (!visible) return;
++        const active = document.activeElement;
++        const focusLost = !active || active === document.body;
++        if (replyStartLeft && focusLost) {
++            pill.querySelector('button')?.focus();
++            return;
++        }
++        if (!takeFocus) return;
++        if (!focusLost && !pill.contains(active)) {
++            onFocusTaken?.();
++            return;
++        }
++        pill.querySelector('button')?.focus();
++        if (onScrollToReplyStart) onFocusTaken?.();
++    }, [onFocusTaken, onScrollToReplyStart, takeFocus, visible]);
      return (
          <div
              ref={registerFloatingPanelClearanceReader}
-@@ -85,7 +127,10 @@ const ScrollToBottomButton: React.FC<ScrollToBottomButtonProps> = ({ visible, wo
+@@ -79,12 +139,15 @@ const ScrollToBottomButton: React.FC<ScrollToBottomButtonProps> = ({ visible, wo
+             <div className="chat-input-column">
+                 <div className="inline-flex max-w-full rounded-full shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.10)] dark:shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.35)]">
+                 <div
++                    ref={keepFocusInPill}
+                     className={cn(
+                         'oc-surface-floating inline-flex min-h-7 max-w-full items-center rounded-full [corner-shape:round]',
+                         'border border-black/[0.06] dark:border-white/[0.08]',
                          visible ? 'pointer-events-auto' : 'pointer-events-none',
                      )}
++                    inert={!visible || undefined}
                  >
--                    {working && visible ? <WorkingPillBody onClick={onClick} /> : <ScrollAction onClick={onClick} />}
-+                    {onScrollToReplyStart ? <ScrollToReplyStartAction onClick={onScrollToReplyStart} /> : null}
-+                    {awayFromLiveEdge
-+                        ? (working ? <WorkingPillBody onClick={onClick} /> : <ScrollAction onClick={onClick} />)
-+                        : null}
++                    {onScrollToReplyStart ? <ScrollToReplyStartAction onClick={onScrollToReplyStart} buttonRef={trackReplyStartFocus} /> : null}
+                     {working && visible ? <WorkingPillBody onClick={onClick} /> : <ScrollAction onClick={onClick} />}
                  </div>
                  </div>
-             </div>
 diff --git a/packages/ui/src/components/chat/hooks/useChatTimelineController.test.ts b/packages/ui/src/components/chat/hooks/useChatTimelineController.test.ts
 index aab71c919..cf0b294e1 100644
 --- a/packages/ui/src/components/chat/hooks/useChatTimelineController.test.ts
@@ -606,7 +698,7 @@ index aab71c919..cf0b294e1 100644
          };
          const Harness = () => {
 diff --git a/packages/ui/src/components/chat/lib/scroll/DOCUMENTATION.md b/packages/ui/src/components/chat/lib/scroll/DOCUMENTATION.md
-index 2cc459bc7..e0650bacb 100644
+index 8a904c1e1..415df4bcd 100644
 --- a/packages/ui/src/components/chat/lib/scroll/DOCUMENTATION.md
 +++ b/packages/ui/src/components/chat/lib/scroll/DOCUMENTATION.md
 @@ -1,6 +1,6 @@
@@ -617,7 +709,7 @@ index 2cc459bc7..e0650bacb 100644
  
  ## Invariants
  
-@@ -103,6 +103,27 @@ The follow used to issue a native smooth `scrollTo` for every landed block. Chro
+@@ -103,6 +103,41 @@ The follow used to issue a native smooth `scrollTo` for every landed block. Chro
  
  iOS and iPadOS WebKit keep the native smooth scroll (`native` in `followGlide.ts`, chosen by `-webkit-touch-callout` support): there `scrollTop` moves in whole pixels from the main thread, and a position written every frame steps visibly (`performance-engineering`, `references/ios-webkit.md`). The native glide is left to finish while it still moves toward an unchanged end, because re-issuing it restarts the animation.
  
@@ -625,18 +717,32 @@ index 2cc459bc7..e0650bacb 100644
 +
 +The pill (away from the live edge) and the floating status chip (at the live edge while the session works) carry one "scroll to start of reply" arrow. It lands on the nearest reply whose prose starts above the visible content top, which is the reply the reader is inside or has just passed.
 +
-+- **The target is resolved at click time.** The id cached for drawing the control is measured on an animation frame, and the list replaces row estimates as rows mount, so the viewport the reader sees can belong to a different reply than the cached id. The click asks the list again (`findPreviousReplyStart`) and only falls back to the cached id when the list cannot answer.
-+- **The measurement follows layout, not only scroll.** A sticky-header toggle changes the content top, a resize re-wraps rows, and the list measures rows it just placed: none of those necessarily scroll. The target is re-measured on a `ResizeObserver` of the scroll node, on the list's metrics callback (growth), on the sticky-header setting, and on a change of the rendered replies.
-+- **The boundary comes from every mounted message row.** The nearest reply is found against the message row at the content top. `data-message-slice` rows name their message as well, so they take part in the scan; the message's own start stays its row without the attribute, which is what gets measured and landed on.
-+- **A reply starts at its prose.** A message whose first row draws only tool calls or reasoning has no start to land on and is skipped, so the arrow goes to the next older reply with text rather than to the work that led to it.
-+- **A folded reply is opened only when it is missing.** The jump looks for the reply's prose first; the fold is opened only when the row is absent, because opening a live turn's Activity expands it for good.
-+- **One write, then a settle.** The jump issues one list offset (no index target from a second navigation path competes with it) and then holds the prose at `replyTopInset` until the list has stopped resizing; a row measured after the first write re-aims the settle instead of leaving the reply hundreds of pixels inside the viewport.
++- **The target is resolved at click time.** The id cached for drawing the control is measured on an animation frame, and the list replaces row estimates as rows mount, so the viewport the reader sees can belong to a different reply than the cached id. The click asks the list again (`findPreviousReplyStart`); without a mounted list there is nothing to scroll and the click does nothing.
++- **Where it lives.** `findPreviousReplyStart` and `scrollToReplyStart` are on the list handle (`timeline/useMessageListHandle.ts`); the measurement subscription is `hooks/useReplyStartTarget.ts`, frame-coalesced through `lib/timing/coalesceToFrame.ts`; `column/useReplyStartNavigation.ts` picks the replies, wires the click and decides which control draws the arrow.
++- **The measurement follows layout, not only scroll.** A sticky-header toggle changes the content top, a resize re-wraps rows, and the list measures rows it just placed: none of those necessarily scroll. The target is re-measured on a `ResizeObserver` of the scroll node, on the list's metrics callback (its header and footer sizes), on the sticky-header setting, and when the set of rendered replies changes. A row measured below the viewport fires none of these, so the drawn arrow can lag until the next scroll; the click does not, because it resolves the target again.
++- **The boundary comes from every mounted message row.** The nearest reply is found against the row at the content top, by row index: a `data-message-slice` row is indexed by its slice (`step:<message>:<slice>`), so a reader inside a later row of a reply is below that reply's start.
++- **A reply starts at the row that draws its first text.** The row indexes (`timeline/useTimelineRowIndexes.ts`, `replyStartRows`) record, per message, the first row whose part range holds the start of its first non-empty text part. In Grouped activity a message that calls tools before it answers draws the answer in a continuation row, often its only row while the tool group is closed, so the start is that row and not the message's first one. The start row is what gets measured and landed on; one virtualized out is judged by its index against the boundary.
++- **Only a reply with a row of its own is an arrow target.** A step folded into a turn's Activity, or into the line that folds earlier turns, has no start row; the arrow passes over it and never opens a fold, because opening a live turn's Activity expands it for good. A direct `scrollToReplyStart` call for such a step opens its fold and lands once the row mounts, and returns `false` when there is no row and no fold to open.
++- **The content top is what a header covers.** A turn's prompt row being pushed off by the end of its turn still reports its full height; the content top counts only the part below the scroll node's top edge (`readStuckHeaderHeight`). Counting the full height marked prose already in view as above the top, and the jump to it then scrolled down.
++- **One write, then a settle.** The jump issues one list offset (no index target from a second navigation path competes with it) and then holds the prose at `replyTopInset` until the list has stopped resizing; a row measured after the first write re-aims the settle instead of leaving the reply hundreds of pixels inside the viewport. While a reply streams the list resizes every frame, so the hold runs to its frame cap; a wheel, a touch, a pointer press in the transcript, any key, or the pill's down arrow (`useReplyStartNavigation` raises `openchamber:navigation-release`) ends it, so the down arrow is never pulled back to the reply.
 +- **Two gaps, named once.** `MESSAGE_JUMP_GAP_PX` (50 px) is the room above a message a link, quote or the timeline lands on; `REPLY_START_GAP_PX` (16 px) is the room above a reply, whose turn's prompt row is usually already above it. Both live in `scrollGaps.ts` and are read by the follow stops, the message jumps and the reply-start jump alike.
 +- **Only one arrow draws at a time.** The chip and the pill are gated on the same flags: while the chip is the floating control at the live edge it carries the arrow and the pill does not; away from the edge the chip fades, draws no arrow (nothing focusable inside a faded chip), and the pill carries both.
++
++### Why focus moves to the pill after a keyboard jump
++
++The jump makes the reader own the scroll, which removes the chip's arrow while it has focus, and the browser drops focus to the page. A jump activated from the keyboard (a click with `detail` 0) asks the pill to take focus: when it shows, its up arrow, or its down arrow while it has none, takes focus if nothing else holds it, so the next Enter walks on. The same holds inside the pill when the walk reaches the first reply and its up arrow goes away. Focus moves only when it was lost, so a reader who has moved on keeps their place.
 +
 +### Why the inset falls back to another turn's stuck header
 +
 +A reply belongs to a turn whose prompt row is its head, and a reply appended to a turn can have that head virtualized out while an older turn's prompt is the header stuck over the viewport. The fallback reads the header actually covering the top edge instead of the 16 px gap, because that header covers the reply exactly as the turn's own would: with no header counted, the prose would land underneath it. The alternative, always using the plain gap, is right only when nothing sticks.
++
++### Why the faded pill is `inert` and keeps its down arrow
++
++At the live edge the pill is faded out with `pointer-events-none`, but a button inside it could still take keyboard focus. The faded pill is `inert`, so it holds no focusable, invisible button. It keeps drawing the down arrow: unmounted, the pill faded out as an empty bordered shell for the 100 ms of its opacity transition.
++
++### Why the status chip uses `min-h-7` and drops its start padding for the arrow
++
++The chip and the pill share the 28 px toolbar height. On a phone the touch-target floor grows the arrow button to 36 px, so the chip takes `min-h-7` and grows with the arrow the way the pill does; a fixed `h-7` clipped it. With an arrow the chip drops its `ps-1.5` start padding, so the arrow slot sits at the chip's edge and its icon lands on the same line as in the pill.
 +
 +### Why the arrow is not drawn at the live edge
 +
@@ -657,42 +763,48 @@ index 476a8e149..95a0c2eb9 100644
      readonly element: HTMLElement;
 diff --git a/packages/ui/src/components/chat/lib/scroll/replyTopInset.test.ts b/packages/ui/src/components/chat/lib/scroll/replyTopInset.test.ts
 new file mode 100644
-index 000000000..499bc56c8
+index 000000000..777c3d9d1
 --- /dev/null
 +++ b/packages/ui/src/components/chat/lib/scroll/replyTopInset.test.ts
-@@ -0,0 +1,113 @@
-+import { describe, expect, test } from 'bun:test';
+@@ -0,0 +1,127 @@
++import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 +import { Window } from 'happy-dom';
 +
 +import { MESSAGE_JUMP_GAP_PX, REPLY_START_GAP_PX } from './scrollGaps';
 +import { readStuckHeaderHeight, replyTopInset } from './replyTopInset';
 +
-+const window = new Window();
-+const document = window.document as unknown as Document;
-+globalThis.CSS = window.CSS as unknown as typeof CSS;
++const originalGlobals = {
++    window: globalThis.window,
++    document: globalThis.document,
++    DOMRect: globalThis.DOMRect,
++    CSS: globalThis.CSS,
++};
 +
-+const rect = (top: number, height: number): DOMRect => ({
-+    top,
-+    bottom: top + height,
-+    height,
-+    left: 0,
-+    right: 0,
-+    width: 0,
-+    x: 0,
-+    y: top,
-+    toJSON: () => ({}),
-+}) as DOMRect;
++beforeEach(() => {
++    const windowInstance = new Window();
++    Object.assign(globalThis, {
++        window: windowInstance,
++        document: windowInstance.document,
++        DOMRect: windowInstance.DOMRect,
++        CSS: windowInstance.CSS,
++    });
++});
++
++afterEach(() => {
++    Object.assign(globalThis, originalGlobals);
++});
++
++const rect = (top: number, height: number): DOMRect => DOMRect.fromRect({ x: 0, y: top, width: 0, height });
 +
 +const stubRect = (element: Element, box: DOMRect): void => {
 +    Object.defineProperty(element, 'getBoundingClientRect', { value: () => box, configurable: true });
 +};
 +
 +const container = (): HTMLElement => {
-+    document.body.innerHTML = '';
 +    const root = document.createElement('div');
 +    document.body.append(root);
 +    stubRect(root, rect(48, 600));
-+    return root as unknown as HTMLElement;
++    return root;
 +};
 +
 +const addTurnHead = (root: HTMLElement, turnId: string, headerHeight: number): HTMLElement => {
@@ -728,6 +840,14 @@ index 000000000..499bc56c8
 +
 +        expect(readStuckHeaderHeight(root)).toBe(132);
 +        expect(pinned.dataset.turnId).toBeUndefined();
++    });
++
++    test('counts only the part of a header being pushed off the top', () => {
++        const root = container();
++        const leaving = addTurnHead(root, 'turn_1', 240);
++        stubRect(leaving, rect(48 - 180, 240));
++
++        expect(readStuckHeaderHeight(root)).toBe(60);
 +    });
 +
 +    test('is zero when no header covers the top', () => {
@@ -776,33 +896,24 @@ index 000000000..499bc56c8
 +});
 diff --git a/packages/ui/src/components/chat/lib/scroll/replyTopInset.ts b/packages/ui/src/components/chat/lib/scroll/replyTopInset.ts
 new file mode 100644
-index 000000000..0c839d736
+index 000000000..9d66cc16d
 --- /dev/null
 +++ b/packages/ui/src/components/chat/lib/scroll/replyTopInset.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,27 @@
 +import { MESSAGE_JUMP_GAP_PX, REPLY_START_GAP_PX } from './scrollGaps';
 +
-+// The sticky prompt covers the top of the viewport when the setting is on.
-+// Every position below it counts as hidden content.
 +export const readStuckHeaderHeight = (container: HTMLElement): number => {
 +    const containerTop = container.getBoundingClientRect().top;
 +    let height = 0;
 +    for (const header of container.querySelectorAll<HTMLElement>('[data-turn-sticky-header]')) {
 +        const rect = header.getBoundingClientRect();
 +        if (rect.top <= containerTop + 1 && rect.bottom > containerTop) {
-+            height = Math.max(height, rect.height);
++            height = Math.max(height, rect.bottom - containerTop);
 +        }
 +    }
 +    return height;
 +};
 +
-+// A reply whose turn has a sticky prompt starts below it, not at the raw top
-+// edge. The reply can be grouped under a turn whose own head is not mounted
-+// (for example an answer appended to a turn whose prompt row is virtualized
-+// out): the prompt pinned over the viewport is then a different turn's header,
-+// and it still covers the reply. Fall back to the header actually stuck at the
-+// top, not the message-jump gap (`scrollGaps.ts`). Without any header the gap
-+// stays the message-jump gap.
 +export const replyTopInset = (container: HTMLElement, element: HTMLElement): number => {
 +    const turnId = element.closest<HTMLElement>('[data-turn-row]')?.dataset.turnRow
 +        ?? element.closest<HTMLElement>('[data-turn-id]')?.dataset.turnId;
@@ -818,18 +929,31 @@ index 000000000..0c839d736
 +};
 diff --git a/packages/ui/src/components/chat/lib/scroll/scrollGaps.ts b/packages/ui/src/components/chat/lib/scroll/scrollGaps.ts
 new file mode 100644
-index 000000000..325ab1946
+index 000000000..560a21962
 --- /dev/null
 +++ b/packages/ui/src/components/chat/lib/scroll/scrollGaps.ts
-@@ -0,0 +1,8 @@
-+// Room left above a message a link, a quote or the timeline lands on. The
-+// chat scroller fades its top edge out, so the message starts below the fade.
+@@ -0,0 +1,3 @@
 +export const MESSAGE_JUMP_GAP_PX = 50;
 +
-+// Room left above a reply whose start the follow stopped at, and above the
-+// reply the "back to the reply start" arrow lands on. Smaller than a message
-+// jump because the reply is already under its turn's prompt row.
 +export const REPLY_START_GAP_PX = 16;
+diff --git a/packages/ui/src/components/chat/message/DOCUMENTATION.md b/packages/ui/src/components/chat/message/DOCUMENTATION.md
+index 71dd83321..da37d5971 100644
+--- a/packages/ui/src/components/chat/message/DOCUMENTATION.md
++++ b/packages/ui/src/components/chat/message/DOCUMENTATION.md
+@@ -78,6 +78,13 @@ turn projection and scroll-follow policy.
+   The viewer does not fetch arbitrary remote or runtime asset URLs, and VS Code
+   offers no download. Export geometry and runtime save contracts are documented
+   in [message parts](parts/DOCUMENTATION.md#turn-footer-copy-and-image).
++- `replyProse.ts` finds a reply's first block of its own prose: the first
++  `[data-message-text-export-source]` that is not inside a
++  `[data-reasoning-block-id]` or `[data-reasoning-inline]` element. A step that
++  opens with tool rows or a reasoning trace starts there, so the "scroll to
++  start of reply" arrow lands on the text and not on the work before it. The
++  styling class `group/assistant-text` is never matched; why reasoning marks
++  itself is in [message parts](parts/DOCUMENTATION.md).
+ 
+ ## Decisions
+ 
 diff --git a/packages/ui/src/components/chat/message/body/useAssistantRenderedParts.tsx b/packages/ui/src/components/chat/message/body/useAssistantRenderedParts.tsx
 index 6706c0d44..d75b54bd9 100644
 --- a/packages/ui/src/components/chat/message/body/useAssistantRenderedParts.tsx
@@ -843,23 +967,18 @@ index 6706c0d44..d75b54bd9 100644
                          );
                      } else {
 diff --git a/packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx b/packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx
-index c0f7849dc..ed7ed7bb1 100644
+index c0f7849dc..8935ffc63 100644
 --- a/packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx
 +++ b/packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx
-@@ -22,6 +22,12 @@ interface AssistantTextPartProps {
+@@ -22,6 +22,7 @@ interface AssistantTextPartProps {
      streamPhase: StreamPhase;
      onShowPopup?: (content: ToolPopupContent) => void;
      range?: { start: number; end?: number };
-+    /**
-+     * A reasoning trace drawn as plain text (`collapsibleThinkingBlocks` off).
-+     * It shares this component's markup, so it marks itself to stay out of the
-+     * reply-prose anchors that navigation lands on.
-+     */
 +    reasoning?: boolean;
  }
  
  const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
-@@ -30,6 +36,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
+@@ -30,6 +31,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
      streamPhase,
      onShowPopup,
      range,
@@ -867,7 +986,7 @@ index c0f7849dc..ed7ed7bb1 100644
  }) => {
      const guestLinks = useGuestLinkRules();
      const partWithText = part as PartWithText;
-@@ -81,6 +88,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
+@@ -81,6 +83,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
          return (
              <div
                  className="group/assistant-text relative my-1 break-words"
@@ -875,7 +994,7 @@ index c0f7849dc..ed7ed7bb1 100644
                  key={part.id || `${messageId}-text`}
              >
                  <GeneratedJsonResultCard result={generatedResult} />
-@@ -95,6 +103,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
+@@ -95,6 +98,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
                  range?.start ? null : 'mt-1',
                  range?.end !== undefined ? null : 'mb-1',
              )}
@@ -884,7 +1003,7 @@ index c0f7849dc..ed7ed7bb1 100644
              data-answer-part={range ? `${messageId}:${part.id}` : undefined}
              key={part.id || `${messageId}-text`}
 diff --git a/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md b/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md
-index ba390387f..a53a2f0e1 100644
+index 31dddcafe..7daf66d92 100644
 --- a/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md
 +++ b/packages/ui/src/components/chat/message/parts/DOCUMENTATION.md
 @@ -700,6 +700,20 @@ preceding rendered elements, so adding a reasoning element whose child returns
@@ -910,21 +1029,34 @@ index ba390387f..a53a2f0e1 100644
  The content owner survives effect disconnection, while requests and document
 diff --git a/packages/ui/src/components/chat/message/replyProse.test.ts b/packages/ui/src/components/chat/message/replyProse.test.ts
 new file mode 100644
-index 000000000..59ad0fb93
+index 000000000..6674f68fa
 --- /dev/null
 +++ b/packages/ui/src/components/chat/message/replyProse.test.ts
-@@ -0,0 +1,58 @@
-+import { describe, expect, test } from 'bun:test';
+@@ -0,0 +1,71 @@
++import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 +import { Window } from 'happy-dom';
 +
 +import { findReplyProseElement } from './replyProse';
 +
-+const window = new Window();
-+const document = window.document;
++const originalGlobals = {
++    window: globalThis.window,
++    document: globalThis.document,
++};
++
++beforeEach(() => {
++    const windowInstance = new Window();
++    Object.assign(globalThis, { window: windowInstance, document: windowInstance.document });
++});
++
++afterEach(() => {
++    Object.assign(globalThis, originalGlobals);
++});
 +
 +const build = (html: string): HTMLElement => {
 +    document.body.innerHTML = html;
-+    return document.body.querySelector('[data-message-id="msg_1"]') as unknown as HTMLElement;
++    const root = document.body.querySelector<HTMLElement>('[data-message-id="msg_1"]');
++    if (!root) throw new Error('Missing message');
++    return root;
 +};
 +
 +describe('findReplyProseElement', () => {
@@ -974,24 +1106,10 @@ index 000000000..59ad0fb93
 +});
 diff --git a/packages/ui/src/components/chat/message/replyProse.ts b/packages/ui/src/components/chat/message/replyProse.ts
 new file mode 100644
-index 000000000..f1fa50472
+index 000000000..f2c5960f8
 --- /dev/null
 +++ b/packages/ui/src/components/chat/message/replyProse.ts
-@@ -0,0 +1,26 @@
-+/**
-+ * The first block of an assistant message's own prose. A step may open with
-+ * tool rows (or a reasoning trace) before it says anything, and the pill's
-+ * "back to the reply start" jump should land on the text a reader means, not
-+ * on the work that led to it.
-+ *
-+ * Text parts render as `[data-message-text-export-source]`, the same contract
-+ * the copy and image export read. A plain answer block has that wrapper too;
-+ * `group/assistant-text` is a styling group and not a DOM contract, so a bare
-+ * block is never matched. Reasoning blocks reuse the export attribute, so
-+ * their descendants are skipped. With `collapsibleThinkingBlocks` off,
-+ * reasoning draws through AssistantTextPart as a bare `group/assistant-text`
-+ * row, so it marks itself with `data-reasoning-inline` instead of a block id.
-+ */
+@@ -0,0 +1,12 @@
 +const REPLY_PROSE_SELECTOR = '[data-message-text-export-source]';
 +const REASONING_SELECTOR = '[data-reasoning-block-id], [data-reasoning-inline]';
 +
@@ -1018,26 +1136,20 @@ index ecd8163c0..31b5d98a4 100644
          restoreViewportAnchor: () => false,
          alignViewportAnchor: () => 'missing',
 diff --git a/packages/ui/src/components/chat/timeline/types.ts b/packages/ui/src/components/chat/timeline/types.ts
-index fdbc0aa1e..356756a3f 100644
+index fdbc0aa1e..6ce60e9eb 100644
 --- a/packages/ui/src/components/chat/timeline/types.ts
 +++ b/packages/ui/src/components/chat/timeline/types.ts
-@@ -35,6 +35,14 @@ export interface MessageListHandle {
+@@ -35,6 +35,8 @@ export interface MessageListHandle {
      scrollToUiPageRow: (messageId: string) => boolean;
      scrollToTurnId: (turnId: string, options?: { behavior?: ScrollBehavior }) => boolean;
      scrollToMessageId: (messageId: string, options?: { behavior?: ScrollBehavior }) => boolean;
-+    // Lands on the reply's own prose rather than the step's first row: a step
-+    // that opens with tool calls would otherwise put its text off screen.
 +    scrollToReplyStart: (messageId: string, options?: { behavior?: ScrollBehavior }) => boolean;
-+    // The nearest reply among `candidateMessageIds` (given in timeline order)
-+    // whose prose starts above the visible content top (under a sticky prompt
-+    // header when one covers it). A reply with no prose in its first row is
-+    // not a start.
 +    findPreviousReplyStart: (candidateMessageIds: readonly string[]) => string | null;
      captureViewportAnchor: () => MessageViewportAnchor | null;
      restoreViewportAnchor: (anchor: MessageViewportAnchor) => boolean;
      alignViewportAnchor: (anchor: MessageViewportAnchor) => ViewportAnchorAlignment;
 diff --git a/packages/ui/src/components/chat/timeline/useMessageListHandle.ts b/packages/ui/src/components/chat/timeline/useMessageListHandle.ts
-index 439d57d35..769eb91ca 100644
+index 439d57d35..97729908e 100644
 --- a/packages/ui/src/components/chat/timeline/useMessageListHandle.ts
 +++ b/packages/ui/src/components/chat/timeline/useMessageListHandle.ts
 @@ -12,6 +12,9 @@ import type { useTurnRecords } from '../hooks/useTurnRecords';
@@ -1050,28 +1162,40 @@ index 439d57d35..769eb91ca 100644
  
  type TurnProjection = ReturnType<typeof useTurnRecords>['projection'];
  
-@@ -73,6 +76,20 @@ export const useMessageListHandle = (
+@@ -35,7 +38,7 @@ export const useMessageListHandle = (
+         expandTurnActivity: (turnId: string) => boolean;
+     },
+ ) => {
+-    const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
++    const { messageIndexMap, replyStartRows, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
+ 
+     const resolveScrollContainer = React.useCallback((): HTMLElement | null => {
+         return listRef.current?.getScrollableNode() ?? null;
+@@ -73,6 +76,23 @@ export const useMessageListHandle = (
          return container.querySelector(`[data-message-id="${messageId}"]:not([data-message-slice])`);
      }, [resolveScrollContainer]);
  
-+    /**
-+     * The prose a reply's start means. A message whose first row holds only
-+     * tool calls or reasoning has no reply start to land on: its text sits in a
-+     * later row, so it is not a target (a reader inside it gets the next older
-+     * reply instead of the work that led to it).
-+     */
-+    const findReplyStartElement = React.useCallback((messageId: string): HTMLElement | null => {
-+        const messageElement = findMessageElement(messageId);
-+        if (!messageElement) {
++    const findReplyStartRow = React.useCallback((messageId: string): HTMLElement | null => {
++        const start = replyStartRows.get(messageId);
++        const container = resolveScrollContainer();
++        if (!start || !container) {
 +            return null;
 +        }
-+        return findReplyProseElement(messageElement);
-+    }, [findMessageElement]);
++        const message = `[data-message-id="${messageId}"]`;
++        return container.querySelector<HTMLElement>(start.slice
++            ? `${message}[data-message-slice="${start.slice}"]`
++            : `${message}:not([data-message-slice])`);
++    }, [replyStartRows, resolveScrollContainer]);
++
++    const findReplyStartElement = React.useCallback((messageId: string): HTMLElement | null => {
++        const row = findReplyStartRow(messageId);
++        return row ? findReplyProseElement(row) : null;
++    }, [findReplyStartRow]);
 +
      const findAnchorElement = React.useCallback((anchor: MessageViewportAnchor): HTMLElement | null => {
          if (anchor.kept) {
              return resolveScrollContainer()?.querySelector<HTMLElement>(`[data-message-hoisted="${CSS.escape(anchor.kept.partId)}"]`) ?? null;
-@@ -96,7 +113,7 @@ export const useMessageListHandle = (
+@@ -96,7 +116,7 @@ export const useMessageListHandle = (
          return true;
      }, [listRef, rows.length]);
  
@@ -1080,7 +1204,7 @@ index 439d57d35..769eb91ca 100644
  
      const scrollMessageElementIntoView = React.useCallback((messageId: string, behavior: ScrollBehavior = 'auto') => {
          const container = resolveScrollContainer();
-@@ -110,8 +127,7 @@ export const useMessageListHandle = (
+@@ -110,8 +130,7 @@ export const useMessageListHandle = (
  
          const containerRect = container.getBoundingClientRect();
          const messageRect = messageElement.getBoundingClientRect();
@@ -1090,12 +1214,29 @@ index 439d57d35..769eb91ca 100644
          container.scrollTo({ top, behavior });
          return true;
      }, [findMessageElement, resolveScrollContainer]);
-@@ -202,11 +218,145 @@ export const useMessageListHandle = (
+@@ -179,14 +198,14 @@ export const useMessageListHandle = (
+                 const turnElement = findTurnElement();
+                 if (turnElement) {
+                     turnElement.scrollIntoView({ behavior, block: 'start' });
+-                    if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, 0);
++                    if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, () => 0);
+                     return true;
+                 }
+ 
+                 if (!scrollHistoryIndexIntoView(index)) {
+                     return false;
+                 }
+-                if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, 0);
++                if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, () => 0);
+                 return true;
+             },
+ 
+@@ -202,13 +221,110 @@ export const useMessageListHandle = (
                  const didScroll = scrollMessageElementIntoView(messageId, behavior)
                      || scrollHistoryIndexIntoView(index);
                  if (didScroll && behavior !== 'smooth') {
 -                    settleNavigationTarget(() => findMessageElement(messageId), 50);
-+                    settleNavigationTarget(() => findMessageElement(messageId), MESSAGE_JUMP_GAP_PX);
++                    settleNavigationTarget(() => findMessageElement(messageId), () => MESSAGE_JUMP_GAP_PX);
                  }
                  return didScroll;
              },
@@ -1108,66 +1249,38 @@ index 439d57d35..769eb91ca 100644
 +
 +                const containerTop = container.getBoundingClientRect().top;
 +                const contentTop = readStuckHeaderHeight(container);
-+                // The first row of a message, by id: what a reply is measured
-+                // and landed on. A slice row carries its message's id too, so
-+                // it cannot be the message's start.
-+                const mounted = new Map<string, HTMLElement>();
 +                let boundaryIndex: number | undefined;
 +                let boundaryTop = Number.NEGATIVE_INFINITY;
-+                let boundaryIsSlice = false;
-+                let boundaryMessageId: string | null = null;
 +                for (const element of container.querySelectorAll<HTMLElement>('[data-message-id]')) {
 +                    const id = element.getAttribute('data-message-id');
 +                    if (!id) continue;
-+                    const slice = element.hasAttribute('data-message-slice');
-+                    if (!slice) mounted.set(id, element);
-+                    // A pinned prompt header holds its message at the top edge
-+                    // even while the reply under it extends far above. It is not
-+                    // a content row, so it must not become the boundary by
-+                    // position; its index still orders the replies above it.
++                    const slice = element.getAttribute('data-message-slice');
++                    const index = (slice ? rowIndexByKey.get(`step:${id}:${slice}`) : undefined) ?? messageIndexMap.get(id);
 +                    if (element.closest('[data-turn-sticky-header]')) {
-+                        if (boundaryIndex === undefined) boundaryIndex = messageIndexMap.get(id);
++                        if (boundaryIndex === undefined) boundaryIndex = index;
 +                        continue;
 +                    }
 +                    const top = element.getBoundingClientRect().top - containerTop;
 +                    if (top <= contentTop && top > boundaryTop) {
 +                        boundaryTop = top;
-+                        boundaryIndex = messageIndexMap.get(id);
-+                        boundaryIsSlice = slice;
-+                        boundaryMessageId = id;
++                        boundaryIndex = index;
 +                    }
 +                }
 +
-+                // Only rows the list renders can be landed on; messages before
-+                // the loaded window have no row and are skipped. The caller
-+                // passes them in timeline order, so walking back from the
-+                // newest is the nearest reply above the content top without
-+                // sorting every frame.
 +                for (let position = candidateMessageIds.length - 1; position >= 0; position -= 1) {
 +                    const id = candidateMessageIds[position];
 +                    if (!id) continue;
-+                    const index = messageIndexMap.get(id);
-+                    if (index === undefined) continue;
-+                    const element = mounted.get(id);
-+                    if (element) {
-+                        // Measure the reply itself: a mounted reply below the
-+                        // content top is not a target, however close its index.
-+                        const start = findReplyProseElement(element);
-+                        if (start && start.getBoundingClientRect().top - containerTop < contentTop) {
++                    const start = replyStartRows.get(id);
++                    if (!start) continue;
++                    const row = findReplyStartRow(id);
++                    if (row) {
++                        const prose = findReplyProseElement(row);
++                        if (prose && prose.getBoundingClientRect().top - containerTop < contentTop) {
 +                            return id;
 +                        }
 +                        continue;
 +                    }
-+                    // The first row is virtualized out while the reader is
-+                    // inside the reply: its mounted slice rows sit at the
-+                    // content top, so the reply is above the viewport and its
-+                    // start is a valid target.
-+                    if (boundaryMessageId === id && boundaryIsSlice) {
-+                        return id;
-+                    }
-+                    // Unmounted but older than the row at the content top: the
-+                    // whole reply is above the viewport.
-+                    if (boundaryIndex !== undefined && index < boundaryIndex) {
++                    if (boundaryIndex !== undefined && start.index < boundaryIndex) {
 +                        return id;
 +                    }
 +                }
@@ -1182,12 +1295,9 @@ index 439d57d35..769eb91ca 100644
 +                    return false;
 +                }
 +
-+                // A reply the fold already draws needs no reveal: opening the
-+                // turn would expand a live turn's Activity for good.
-+                let element = findReplyStartElement(messageId);
-+                if (!element) {
-+                    revealFoldedMessage(messageId);
-+                    element = findReplyStartElement(messageId);
++                const element = findReplyStartElement(messageId);
++                if (!element && !replyStartRows.has(messageId) && !revealFoldedMessage(messageId)) {
++                    return false;
 +                }
 +                const readInset = () => {
 +                    const start = findReplyStartElement(messageId);
@@ -1200,9 +1310,6 @@ index 439d57d35..769eb91ca 100644
 +                    const top = elementRect.top - containerRect.top + container.scrollTop - inset;
 +                    const list = listRef.current;
 +                    if (list && behavior !== 'smooth') {
-+                        // The list owns the scroll position: a raw scrollTop
-+                        // write is undone by its pending index target, leaving
-+                        // the prose short of the inset.
 +                        void list.scrollToOffset({ offset: Math.max(0, top), animated: false });
 +                    } else {
 +                        container.scrollTo({ top, behavior });
@@ -1217,14 +1324,11 @@ index 439d57d35..769eb91ca 100644
 +                    return true;
 +                }
 +
-+                const index = messageIndexMap.get(messageId);
++                const index = replyStartRows.get(messageId)?.index ?? messageIndexMap.get(messageId);
 +                if (index === undefined || !scrollHistoryIndexIntoView(index)) {
 +                    return false;
 +                }
 +                if (behavior !== 'smooth') {
-+                    // The target row and its sticky header mount during the
-+                    // settle, so the inset is read as they appear. The list's
-+                    // measurement of the rows it just placed re-aims it too.
 +                    settleNavigationTarget(
 +                        () => findReplyStartElement(messageId),
 +                        readInset,
@@ -1235,17 +1339,20 @@ index 439d57d35..769eb91ca 100644
 +            },
 +
              holdViewportAnchor: (anchor) => {
-                 settleNavigationTarget(() => findAnchorElement(anchor), anchor.offsetTop);
+-                settleNavigationTarget(() => findAnchorElement(anchor), anchor.offsetTop);
++                settleNavigationTarget(() => findAnchorElement(anchor), () => anchor.offsetTop);
              },
-@@ -248,5 +398,5 @@ export const useMessageListHandle = (
+ 
+             isHistoryVirtualized: () => true,
+@@ -248,5 +364,5 @@ export const useMessageListHandle = (
          return () => {
              if (objectRef.current === handle) objectRef.current = null;
          };
 -    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
-+    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, findReplyStartElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
++    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, findReplyStartElement, findReplyStartRow, listRef, messageIndexMap, replyStartRows, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
  };
 diff --git a/packages/ui/src/components/chat/timeline/useNavigationSettle.ts b/packages/ui/src/components/chat/timeline/useNavigationSettle.ts
-index 859d9adb0..6d2b3d1cb 100644
+index 859d9adb0..976a698d3 100644
 --- a/packages/ui/src/components/chat/timeline/useNavigationSettle.ts
 +++ b/packages/ui/src/components/chat/timeline/useNavigationSettle.ts
 @@ -1,11 +1,14 @@
@@ -1259,25 +1366,21 @@ index 859d9adb0..6d2b3d1cb 100644
  export const useNavigationSettle = (
      sessionKey: string,
      resolveScrollContainer: () => HTMLElement | null,
-+    listRef?: React.MutableRefObject<LegendListRef | null>,
++    listRef: React.RefObject<LegendListRef | null>,
  ) => {
      const cancelNavigationRef = React.useRef<(() => void) | null>(null);
      React.useLayoutEffect(() => () => {
-@@ -13,8 +16,12 @@ export const useNavigationSettle = (
+@@ -13,7 +16,8 @@ export const useNavigationSettle = (
      }, [sessionKey]);
      const settleNavigationTarget = React.useCallback((
          findElement: () => HTMLElement | null,
 -        desiredOffsetTop: number,
-+        desiredOffsetTop: number | (() => number),
++        readDesiredOffsetTop: () => number,
 +        options?: { throughList?: boolean; rearmOnMeasurement?: boolean },
      ) => {
-+        const readDesiredOffset = typeof desiredOffsetTop === 'function'
-+            ? desiredOffsetTop
-+            : () => desiredOffsetTop;
          cancelNavigationRef.current?.();
          const container = resolveScrollContainer();
-         if (!container || typeof window === 'undefined') {
-@@ -25,27 +32,46 @@ export const useNavigationSettle = (
+@@ -25,27 +29,43 @@ export const useNavigationSettle = (
          let cancelled = false;
          let frame: number;
          let stopReleaseListener: (() => void) | null = null;
@@ -1287,6 +1390,8 @@ index 859d9adb0..6d2b3d1cb 100644
              window.cancelAnimationFrame(frame);
              container.removeEventListener('touchstart', cancelOnUserInput);
              container.removeEventListener('wheel', cancelOnUserInput);
++            container.removeEventListener('pointerdown', cancelOnUserInput);
++            window.removeEventListener('keydown', cancelOnUserInput);
              stopReleaseListener?.();
 +            stopMeasurementListener?.();
              if (cancelNavigationRef.current === cancelOnUserInput) cancelNavigationRef.current = null;
@@ -1294,13 +1399,11 @@ index 859d9adb0..6d2b3d1cb 100644
          cancelNavigationRef.current = cancelOnUserInput;
          container.addEventListener('touchstart', cancelOnUserInput, { passive: true });
          container.addEventListener('wheel', cancelOnUserInput, { passive: true });
++        container.addEventListener('pointerdown', cancelOnUserInput, { passive: true });
++        window.addEventListener('keydown', cancelOnUserInput);
          stopReleaseListener = onNavigationRelease(container, cancelOnUserInput);
-+        // A row is placed at an estimate until the list measures it, and the
-+        // measurement lands after the jump has aligned once. Each measurement
-+        // moves the rows below it, so the target is held until the list has
-+        // stopped resizing rather than until the offset first looks stable.
 +        if (options?.rearmOnMeasurement) {
-+            stopMeasurementListener = listRef?.current?.getState().listen('totalSize', () => {
++            stopMeasurementListener = listRef.current?.getState().listen('totalSize', () => {
 +                stable = 0;
 +            }) ?? null;
 +        }
@@ -1311,14 +1414,11 @@ index 859d9adb0..6d2b3d1cb 100644
                  const delta = element.getBoundingClientRect().top
                      - container.getBoundingClientRect().top
 -                    - desiredOffsetTop;
-+                    - readDesiredOffset();
++                    - readDesiredOffsetTop();
                  if (Math.abs(delta) > 0.5) {
 -                    container.scrollTop += delta;
-+                    const list = options?.throughList ? listRef?.current : null;
++                    const list = options?.throughList ? listRef.current : null;
 +                    if (list) {
-+                        // A raw scrollTop write leaves the list holding its own
-+                        // pending target and it corrects back; going through the
-+                        // list's offset API hands it this position instead.
 +                        void list.scrollToOffset({ offset: container.scrollTop + delta, animated: false });
 +                    } else {
 +                        container.scrollTop += delta;
@@ -1326,7 +1426,7 @@ index 859d9adb0..6d2b3d1cb 100644
                      stable = 0;
                  } else {
                      stable += 1;
-@@ -59,7 +85,7 @@ export const useNavigationSettle = (
+@@ -59,7 +79,7 @@ export const useNavigationSettle = (
              frame = window.requestAnimationFrame(step);
          };
          frame = window.requestAnimationFrame(step);
@@ -1335,8 +1435,135 @@ index 859d9adb0..6d2b3d1cb 100644
  
      return { cancelNavigationRef, settleNavigationTarget };
  };
+diff --git a/packages/ui/src/components/chat/timeline/useTimelineRowIndexes.ts b/packages/ui/src/components/chat/timeline/useTimelineRowIndexes.ts
+index e89b04554..487dba0e8 100644
+--- a/packages/ui/src/components/chat/timeline/useTimelineRowIndexes.ts
++++ b/packages/ui/src/components/chat/timeline/useTimelineRowIndexes.ts
+@@ -1,11 +1,28 @@
+ import React from 'react';
+ 
+-import { lineKey } from '../lib/turns/timelineRows';
++import { lineKey, type MessageSlice, type TextCut } from '../lib/turns/timelineRows';
++import { isEmptyTextPart } from '../message/partUtils';
++import type { Part } from '@/lib/opencode/model';
+ import type { RenderEntry, RenderRow } from './types';
+ 
++type ReplyStartRow = { index: number; slice: string | null };
++
++const cutPosition = (parts: readonly Part[], cut: TextCut): number => {
++    const index = parts.findIndex((part) => part.id === cut.partId);
++    return index < 0 ? Number.POSITIVE_INFINITY : index + (cut.offset > 0 ? 0.5 : 0);
++};
++
++const startsProse = (parts: readonly Part[], slice: MessageSlice | null): boolean => {
++    const prose = parts.findIndex((part) => part.type === 'text' && !isEmptyTextPart(part));
++    if (prose < 0) return false;
++    if (slice?.from && cutPosition(parts, slice.from) > prose) return false;
++    return !slice?.to || cutPosition(parts, slice.to) > prose;
++};
++
+ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry[]) => {
+     return React.useMemo(() => {
+         const messageIndexes = new Map<string, number>();
++        const replyStartRows = new Map<string, ReplyStartRow>();
+         const turnIndexes = new Map<string, number>();
+         const rowIndexes = new Map<string, number>();
+         const foldKeys = new Map<string, string[]>();
+@@ -21,6 +38,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
+             if (row.kind === 'turn-message' && row.slice?.from) rowIndexes.set(`step:${row.messageId}:${row.slice.from.partId}:${row.slice.from.offset}`, index);
+             if (row.kind === 'ungrouped') {
+                 messageIndexes.set(row.entry.message.info.id, index);
++                replyStartRows.set(row.entry.message.info.id, { index, slice: null });
+                 return;
+             }
+             const { turnId, assistantMessageIds } = row.entry.turn;
+@@ -52,8 +70,12 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
+                 messageIndexes.set(row.entry.turn.userMessage.info.id, index);
+             } else if (row.kind === 'turn-fold') {
+                 foldIndexes.set(turnId, index);
+-            } else if (row.kind === 'turn-message' && !row.slice?.from) {
+-                messageIndexes.set(row.messageId, index);
++            } else if (row.kind === 'turn-message') {
++                if (!row.slice?.from) messageIndexes.set(row.messageId, index);
++                const parts = row.entry.turn.assistantMessages.find((message) => message.info.id === row.messageId)?.parts;
++                if (!replyStartRows.has(row.messageId) && parts && startsProse(parts, row.slice)) {
++                    replyStartRows.set(row.messageId, { index, slice: row.slice?.from ? `${row.slice.from.partId}:${row.slice.from.offset}` : null });
++                }
+             }
+         });
+         for (const entry of allEntries) {
+@@ -79,6 +101,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
+         }
+         return {
+             messageIndexMap: messageIndexes,
++            replyStartRows,
+             turnIndexMap: turnIndexes,
+             rowIndexByKey: rowIndexes,
+             foldKeysByMessageId: foldKeys,
+diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
+index d339190b2..4fdceeb0a 100644
+--- a/packages/ui/src/hooks/DOCUMENTATION.md
++++ b/packages/ui/src/hooks/DOCUMENTATION.md
+@@ -47,6 +47,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
+ - Opting out of automatic movement follows real gestures (wheel, touchmove, pointerdown, key, frame scroll, row expand), not inferred intent from scroll positions. Each gesture bumps a generation counter; in-flight automatic movement compares its captured generation and aborts when they differ. There are no guard, settle or entry-stick timers.
+ - A remembered reading position is captured before the list is hidden, because ref cleanup can run after the hide when nothing measurable is left. An unknown at-end measurement never clears the record, and a hidden container never overwrites it.
+ - A message link is an explicit request: it loads history until the message is found or the history ends. A remembered position is a convenience and gives up after a few batches.
++- `useReplyStartTarget` keeps the id the "scroll to start of reply" arrow would land on, for drawing the control only. Scroll, a resize of the scroll node and the caller's `remeasure` (the list's header and footer metrics) re-measure at most once a frame; a new set of replies or the sticky-header setting re-measures at once. The ids are keyed by content, so a streamed delta to a reply already in the set does not re-subscribe. The click resolves the target again (`components/chat/lib/scroll/DOCUMENTATION.md`, *Reply-start navigation*).
+ 
+ ### List scroll memory
+ 
+diff --git a/packages/ui/src/hooks/useReplyStartTarget.ts b/packages/ui/src/hooks/useReplyStartTarget.ts
+new file mode 100644
+index 000000000..a026d4d1f
+--- /dev/null
++++ b/packages/ui/src/hooks/useReplyStartTarget.ts
+@@ -0,0 +1,44 @@
++import React from 'react';
++import type { MessageListHandle } from '@/components/chat/MessageList';
++import { coalesceToFrame } from '@/lib/timing/coalesceToFrame';
++
++export const useReplyStartTarget = ({
++    scrollNode,
++    messageListRef,
++    replyStartMessageIds,
++    stickyUserHeader,
++}: {
++    scrollNode: HTMLElement | null;
++    messageListRef: React.RefObject<MessageListHandle | null>;
++    replyStartMessageIds: readonly string[];
++    stickyUserHeader: boolean;
++}) => {
++    const [targetId, setTargetId] = React.useState<string | null>(null);
++    const scheduleRef = React.useRef<(() => void) | null>(null);
++    React.useEffect(() => {
++        if (!scrollNode || replyStartMessageIds.length === 0) {
++            setTargetId(null);
++            return;
++        }
++        const measure = () => {
++            const target = messageListRef.current?.findPreviousReplyStart(replyStartMessageIds) ?? null;
++            setTargetId((current) => (current === target ? current : target));
++        };
++        const frame = coalesceToFrame(measure);
++        scheduleRef.current = frame.schedule;
++        measure();
++        scrollNode.addEventListener('scroll', frame.schedule, { passive: true });
++        const resizeObserver = globalThis.ResizeObserver
++            ? new globalThis.ResizeObserver(frame.schedule)
++            : null;
++        resizeObserver?.observe(scrollNode);
++        return () => {
++            frame.cancel();
++            scrollNode.removeEventListener('scroll', frame.schedule);
++            resizeObserver?.disconnect();
++            if (scheduleRef.current === frame.schedule) scheduleRef.current = null;
++        };
++    }, [messageListRef, replyStartMessageIds, scrollNode, stickyUserHeader]);
++    const remeasure = React.useCallback(() => scheduleRef.current?.(), []);
++    return { targetId, remeasure };
++};
 diff --git a/packages/ui/src/lib/i18n/messages/ar.ts b/packages/ui/src/lib/i18n/messages/ar.ts
-index bb332bfb2..9a1929cb9 100644
+index 857234e86..850a5c6d2 100644
 --- a/packages/ui/src/lib/i18n/messages/ar.ts
 +++ b/packages/ui/src/lib/i18n/messages/ar.ts
 @@ -2427,6 +2427,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1348,7 +1575,7 @@ index bb332bfb2..9a1929cb9 100644
    'chat.promptNavigator.currentPrompt': 'الطلب الحالي',
    'chat.promptNavigator.loadMore': 'تحميل المزيد من الطلبات',
 diff --git a/packages/ui/src/lib/i18n/messages/de.ts b/packages/ui/src/lib/i18n/messages/de.ts
-index 751b5fca9..dfc68141f 100644
+index 321a46d63..e3e27c411 100644
 --- a/packages/ui/src/lib/i18n/messages/de.ts
 +++ b/packages/ui/src/lib/i18n/messages/de.ts
 @@ -2267,6 +2267,7 @@ export const dict = {
@@ -1360,7 +1587,7 @@ index 751b5fca9..dfc68141f 100644
    'chat.promptNavigator.currentPrompt': 'Aktueller Prompt',
    'chat.promptNavigator.loadMore': 'Weitere Prompts laden',
 diff --git a/packages/ui/src/lib/i18n/messages/en.ts b/packages/ui/src/lib/i18n/messages/en.ts
-index f21fdfd5e..0e096e54b 100644
+index dd4f76b8e..bdcdb86a1 100644
 --- a/packages/ui/src/lib/i18n/messages/en.ts
 +++ b/packages/ui/src/lib/i18n/messages/en.ts
 @@ -2536,6 +2536,7 @@ export const dict = {
@@ -1372,7 +1599,7 @@ index f21fdfd5e..0e096e54b 100644
    'chat.promptNavigator.currentPrompt': 'Current prompt',
    'chat.promptNavigator.loadMore': 'Load more prompts',
 diff --git a/packages/ui/src/lib/i18n/messages/es.ts b/packages/ui/src/lib/i18n/messages/es.ts
-index 73640f835..161f78554 100644
+index be43b85d4..a4e473179 100644
 --- a/packages/ui/src/lib/i18n/messages/es.ts
 +++ b/packages/ui/src/lib/i18n/messages/es.ts
 @@ -2504,6 +2504,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1384,7 +1611,7 @@ index 73640f835..161f78554 100644
    "chat.promptNavigator.currentPrompt": "Prompt actual",
    "chat.promptNavigator.loadMore": "Cargar más prompts",
 diff --git a/packages/ui/src/lib/i18n/messages/fr.ts b/packages/ui/src/lib/i18n/messages/fr.ts
-index b017bfcc9..ae7188a77 100644
+index 8bb239867..a9bbacfce 100644
 --- a/packages/ui/src/lib/i18n/messages/fr.ts
 +++ b/packages/ui/src/lib/i18n/messages/fr.ts
 @@ -2261,6 +2261,7 @@ export const dict = {
@@ -1396,7 +1623,7 @@ index b017bfcc9..ae7188a77 100644
    'chat.promptNavigator.currentPrompt': 'Prompt actuel',
    'chat.promptNavigator.loadMore': 'Charger plus de prompts',
 diff --git a/packages/ui/src/lib/i18n/messages/he.ts b/packages/ui/src/lib/i18n/messages/he.ts
-index fbebb20c5..06d20d41a 100644
+index 698dee766..bbf5dfcfe 100644
 --- a/packages/ui/src/lib/i18n/messages/he.ts
 +++ b/packages/ui/src/lib/i18n/messages/he.ts
 @@ -2426,6 +2426,7 @@ export const dict = {
@@ -1408,7 +1635,7 @@ index fbebb20c5..06d20d41a 100644
    'chat.promptNavigator.currentPrompt': 'ההנחיה הנוכחית',
    'chat.promptNavigator.loadMore': 'טען הנחיות נוספות',
 diff --git a/packages/ui/src/lib/i18n/messages/ja.ts b/packages/ui/src/lib/i18n/messages/ja.ts
-index 5d09cf74f..a75728a43 100644
+index 54d385f3a..9f0e7ca79 100644
 --- a/packages/ui/src/lib/i18n/messages/ja.ts
 +++ b/packages/ui/src/lib/i18n/messages/ja.ts
 @@ -2532,6 +2532,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1420,7 +1647,7 @@ index 5d09cf74f..a75728a43 100644
    'chat.promptNavigator.currentPrompt': '現在のプロンプト',
    'chat.promptNavigator.loadMore': 'さらにプロンプトを読み込む',
 diff --git a/packages/ui/src/lib/i18n/messages/ko.ts b/packages/ui/src/lib/i18n/messages/ko.ts
-index 07a1fa5d3..c0def37d2 100644
+index 86b618319..d60025889 100644
 --- a/packages/ui/src/lib/i18n/messages/ko.ts
 +++ b/packages/ui/src/lib/i18n/messages/ko.ts
 @@ -2536,6 +2536,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1432,7 +1659,7 @@ index 07a1fa5d3..c0def37d2 100644
    'chat.promptNavigator.currentPrompt': '현재 프롬프트',
    'chat.promptNavigator.loadMore': '더 많은 프롬프트 불러오기',
 diff --git a/packages/ui/src/lib/i18n/messages/nl.ts b/packages/ui/src/lib/i18n/messages/nl.ts
-index 4af7b5f0f..50e8873f3 100644
+index ee2cafcc4..7c181b69c 100644
 --- a/packages/ui/src/lib/i18n/messages/nl.ts
 +++ b/packages/ui/src/lib/i18n/messages/nl.ts
 @@ -2536,6 +2536,7 @@ export const dict = {
@@ -1444,7 +1671,7 @@ index 4af7b5f0f..50e8873f3 100644
    'chat.promptNavigator.currentPrompt': 'Huidige prompt',
    'chat.promptNavigator.loadMore': 'Meer prompts laden',
 diff --git a/packages/ui/src/lib/i18n/messages/pl.ts b/packages/ui/src/lib/i18n/messages/pl.ts
-index aea50422e..ef3c00395 100644
+index 26aa3b837..96fca0132 100644
 --- a/packages/ui/src/lib/i18n/messages/pl.ts
 +++ b/packages/ui/src/lib/i18n/messages/pl.ts
 @@ -1067,6 +1067,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1456,7 +1683,7 @@ index aea50422e..ef3c00395 100644
    'chat.promptNavigator.currentPrompt': 'Bieżący prompt',
    'chat.promptNavigator.loadMore': 'Wczytaj więcej promptów',
 diff --git a/packages/ui/src/lib/i18n/messages/pt-BR.ts b/packages/ui/src/lib/i18n/messages/pt-BR.ts
-index 8fe1aa247..191631775 100644
+index 3937f8a09..d54d8492a 100644
 --- a/packages/ui/src/lib/i18n/messages/pt-BR.ts
 +++ b/packages/ui/src/lib/i18n/messages/pt-BR.ts
 @@ -2504,6 +2504,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1468,7 +1695,7 @@ index 8fe1aa247..191631775 100644
    "chat.promptNavigator.currentPrompt": "Prompt atual",
    "chat.promptNavigator.loadMore": "Carregar mais prompts",
 diff --git a/packages/ui/src/lib/i18n/messages/tr.ts b/packages/ui/src/lib/i18n/messages/tr.ts
-index d54d73963..b4cc8b478 100644
+index cf6014583..2c60885fc 100644
 --- a/packages/ui/src/lib/i18n/messages/tr.ts
 +++ b/packages/ui/src/lib/i18n/messages/tr.ts
 @@ -2393,6 +2393,7 @@ export const dict = {
@@ -1480,7 +1707,7 @@ index d54d73963..b4cc8b478 100644
    'chat.promptNavigator.currentPrompt': 'Mevcut prompt',
    'chat.promptNavigator.loadMore': 'Daha fazla prompt yükle',
 diff --git a/packages/ui/src/lib/i18n/messages/uk.ts b/packages/ui/src/lib/i18n/messages/uk.ts
-index 334be2192..1ea274141 100644
+index 99936a338..e14b068ac 100644
 --- a/packages/ui/src/lib/i18n/messages/uk.ts
 +++ b/packages/ui/src/lib/i18n/messages/uk.ts
 @@ -2504,6 +2504,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1492,7 +1719,7 @@ index 334be2192..1ea274141 100644
    "chat.promptNavigator.currentPrompt": "Поточний промпт",
    "chat.promptNavigator.loadMore": "Завантажити більше промптів",
 diff --git a/packages/ui/src/lib/i18n/messages/zh-CN.ts b/packages/ui/src/lib/i18n/messages/zh-CN.ts
-index f0a57d2a1..e126f127a 100644
+index 355fb177a..8dc7e3967 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-CN.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-CN.ts
 @@ -2502,6 +2502,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1504,7 +1731,7 @@ index f0a57d2a1..e126f127a 100644
    'chat.promptNavigator.currentPrompt': '当前提示',
    'chat.promptNavigator.loadMore': '加载更多提示',
 diff --git a/packages/ui/src/lib/i18n/messages/zh-TW.ts b/packages/ui/src/lib/i18n/messages/zh-TW.ts
-index 00dbdd523..76a8adbf2 100644
+index d464dadb2..db6a2c452 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-TW.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-TW.ts
 @@ -2513,6 +2513,7 @@ export const dict: Record<I18nKey, string> = {
@@ -1515,3 +1742,25 @@ index 00dbdd523..76a8adbf2 100644
    'chat.promptNavigator.aria': '提示詞導覽',
    'chat.promptNavigator.currentPrompt': '目前提示',
    'chat.promptNavigator.loadMore': '載入更多提示',
+diff --git a/packages/ui/src/lib/timing/coalesceToFrame.ts b/packages/ui/src/lib/timing/coalesceToFrame.ts
+new file mode 100644
+index 000000000..551cef777
+--- /dev/null
++++ b/packages/ui/src/lib/timing/coalesceToFrame.ts
+@@ -0,0 +1,16 @@
++export const coalesceToFrame = (run: () => void) => {
++  let frame: number | null = null;
++  return {
++    schedule: () => {
++      if (frame !== null) return;
++      frame = window.requestAnimationFrame(() => {
++        frame = null;
++        run();
++      });
++    },
++    cancel: () => {
++      if (frame !== null) window.cancelAnimationFrame(frame);
++      frame = null;
++    },
++  };
++};
