@@ -1,8 +1,8 @@
 diff --git a/packages/ui/src/components/views/files/DOCUMENTATION.md b/packages/ui/src/components/views/files/DOCUMENTATION.md
-index 27e347eec..36f7ff287 100644
+index 455b1f8b2..22ac758f4 100644
 --- a/packages/ui/src/components/views/files/DOCUMENTATION.md
 +++ b/packages/ui/src/components/views/files/DOCUMENTATION.md
-@@ -259,7 +259,8 @@ fit-relative scale into the picture's own pixels; round arrows fixed to the
+@@ -263,7 +263,8 @@ natural size is known, and Fit never disables; round arrows fixed to the
  viewer's edges, and the arrow keys while the image is at fit, show the previous
  and next image of the same folder, see below),
  `PdfArtifact` (a frame where the runtime has a PDF viewer; elsewhere pages
@@ -12,7 +12,7 @@ index 27e347eec..36f7ff287 100644
  element, duration and dimensions once metadata loads, a stated failure when
  the runtime cannot decode the codec), `FontArtifact` (a specimen under a
  throwaway `FontFace` family removed when the tab closes), `TableArtifact`
-@@ -442,17 +443,33 @@ A PDF opens in a frame, and the runtime's own viewer draws it, with its zoom,
+@@ -446,17 +447,58 @@ A PDF opens in a frame, and the runtime's own viewer draws it, with its zoom,
  search and print. The Android WebView and Android Chrome have no viewer and
  painted an empty frame (#5823). They report `navigator.pdfViewerEnabled ===
  false`, so there, and only there, `PdfArtifact` draws the pages with pdf.js:
@@ -31,12 +31,35 @@ index 27e347eec..36f7ff287 100644
 +screen of view and cleared once it leaves, so a long document holds a few
 +canvases. The controls above the pages, a two-finger pinch and Ctrl/⌘ + wheel
 +zoom by re-painting the pages at the new width, keeping the point under the
-+pointer or between the fingers in place and letting the viewer scroll in both
-+directions. `pdfZoom.ts` holds the scale steps, the stack geometry and the
-+canvas budget. The percentage and actual-size target measure the first page at
-+its physical size, 96 CSS pixels per inch; every page is drawn at the same
++pointer in place and letting the viewer scroll in both directions. A pinch
++holds on to the page point that was between the fingers when it began and
++keeps it under their midpoint as they move, so two fingers also pan. A point
++off the page (the pane center below a short page) anchors the nearest page
++edge instead, so the empty space around a page is never scaled. Fit is the
++floor and the steps run to six times fit, raised to the page's actual width
++when that is further. When fit already draws the page at its actual size or
++larger (a small card in a wide pane), the percentage chip is disabled. When the pane widens until that ceiling drops below the kept zoom (a
++phone turned to landscape), the pages show at the ceiling, so + never shrinks
++them. Each zoom step renders before the next wheel or pinch event measures the
++page width. The page under the pointer is found from the rounded page heights
++the stack lays out, and the scroller moves by screen-space deltas, so the point
++stays put whatever the scroller's direction. A page paints into a canvas of its
++own and copies it over the shown one only when the paint finishes, so during a
++zoom the old bitmap stays stretched over the new box; painting into the shown
++canvas cleared it and showed a half-drawn page on every step of a pinch. The
++offscreen canvas is emptied once copied or cancelled, so a page holds one
++bitmap. A pinch counts only while its moves can be cancelled: once a one-finger
++scroll has started, the browser owns the gesture, and a zoom on top of the
++native scroll would make the page jump, so that pinch is dropped until the
++fingers lift.
++`pdfZoom.ts` holds the scale steps, the stack geometry and the canvas budget;
++`hooks/usePdfZoom.ts` holds the zoom state, the anchoring and the wheel and
++touch listeners. The percentage and actual-size target measure the first page
++at its physical size, 96 CSS pixels per inch; every page is drawn at the same
 +width, so a document with differently sized pages reports the first page's
-+scale. pdf.js everywhere would have replaced working viewers with a
++scale. pdf.js names the errors that come from the file itself
++(`InvalidPDFException`, `PasswordException`); any other failure, such as a
++dropped connection, is a failed read and says so. pdf.js everywhere would have replaced working viewers with a
 +poorer one. It is the legacy build, which carries polyfills that WebViews a few
 +versions behind need, and the module and its worker are bundled assets imported
 +on first use, never fetched from a CDN, so offline use and the VS Code CSP hold
@@ -51,45 +74,25 @@ index 27e347eec..36f7ff287 100644
 +drawn at, not stretched from the fit bitmap. A page at a deep zoom would need a
 +canvas the WebView may refuse, so `pageRenderScale` stops at eight million
 +device pixels or 8192 pixels on the long side, and CSS stretches what remains.
-+Reading zoom stays inside the budget; only an extreme zoom shows soft text. The
++On a desktop pane a letter page stays sharp through the steps; on a phone with
++a device pixel ratio of 3 it reaches the cap at about 2.5 times fit, and the
++higher steps draw at a fraction of device resolution, at 6 times about 0.4. The
 +zoom is a multiple of fit width, so a rotated phone or a resized panel keeps
 +the same zoom instead of a fixed pixel width.
  
  ### Why table, data and office previews load on first use
  
 diff --git a/packages/ui/src/components/views/files/previews/ImageZoomControls.tsx b/packages/ui/src/components/views/files/previews/ImageZoomControls.tsx
-index 3cd1f59cc..07879a6a6 100644
+index 844664749..0c56683b0 100644
 --- a/packages/ui/src/components/views/files/previews/ImageZoomControls.tsx
 +++ b/packages/ui/src/components/views/files/previews/ImageZoomControls.tsx
-@@ -6,24 +6,27 @@ import { ButtonTooltip } from '@/components/ui/action-toolbar';
- import { useI18n } from '@/lib/i18n';
- 
- /**
-- * The − / percentage / + / Fit cluster above an image: the files preview's
-- * zoom bar, shared with the chat's image viewer so both read and step the same
-- * way. Callers keep their own zoom model and pass the percentage the picture is
-- * drawn at, 100% being one image pixel per screen pixel.
-+ * The − / percentage / + / Fit cluster above an image or a PDF page: the files
-+ * preview's zoom bar, shared with the chat's image viewer and the pdf.js
-+ * viewer so all read and step the same way. Callers keep their own zoom model
-+ * and pass the percentage the picture is drawn at, 100% being one image pixel
-+ * per screen pixel, or the page's physical width for a PDF.
-  */
- export const ImageZoomControls: React.FC<{
--  /** What the picture is drawn at now, in percent of its own size. */
-+  /** What the picture or page is drawn at now, in percent of its own size. */
+@@ -9,11 +9,12 @@ export const ImageZoomControls: React.FC<{
    percent: number;
-   /** Fit is what the viewer shows now, so the chip reads as pressed. */
    atFit: boolean;
--  /** The picture's real size is not known yet, so there is nothing to step. */
-+  /** The picture's or page's real size is not known yet, so there is nothing to step. */
    disabled?: boolean;
-+  /** Fit already draws the picture or page at its real size, so the percentage chip has nothing to do. */
 +  actualDisabled?: boolean;
    onZoomOut: () => void;
    onZoomIn: () => void;
--  /** Draw the picture one pixel per screen pixel. */
-+  /** Draw the picture or page one pixel per screen pixel, or at its physical size. */
    onActualSize: () => void;
    onFit: () => void;
 -}> = ({ percent, atFit, disabled = false, onZoomOut, onZoomIn, onActualSize, onFit }) => {
@@ -97,7 +100,7 @@ index 3cd1f59cc..07879a6a6 100644
    const { t } = useI18n();
    return (
      <>
-@@ -44,7 +47,7 @@ export const ImageZoomControls: React.FC<{
+@@ -34,7 +35,7 @@ export const ImageZoomControls: React.FC<{
            size="xs"
            className="min-w-11 tabular-nums"
            aria-label={t('filesView.artifact.image.actualTitle')}
@@ -178,75 +181,69 @@ index bb26e3546..52d214277 100644
      setPdfViewer(true);
      let calls = 0;
 diff --git a/packages/ui/src/components/views/files/previews/PdfArtifact.tsx b/packages/ui/src/components/views/files/previews/PdfArtifact.tsx
-index 0ab60cbdc..4c61048f3 100644
+index 0ab60cbdc..94c4f5473 100644
 --- a/packages/ui/src/components/views/files/previews/PdfArtifact.tsx
 +++ b/packages/ui/src/components/views/files/previews/PdfArtifact.tsx
-@@ -1,10 +1,24 @@
- import React from 'react';
-+import { flushSync } from 'react-dom';
+@@ -2,9 +2,17 @@ import React from 'react';
  
  import { Icon } from '@/components/icon/Icon';
  import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
++import { usePdfZoom } from '@/hooks/usePdfZoom';
  import { useI18n } from '@/lib/i18n';
  import { ArtifactMetaBar } from './ArtifactMetaBar';
  import { formatArtifactSize } from './artifactMeta';
 +import { ImageZoomControls } from './ImageZoomControls';
-+import { wheelZoomFactor } from './imageZoom';
 +import {
 +  PDF_PAGE_GAP_PX,
-+  clampPdfZoom,
 +  fitPageWidth,
-+  pageAtY,
-+  pageCssWidth,
 +  pageDisplayHeight,
 +  pageRenderScale,
-+  pdfZoomCeiling,
-+  stepPdfZoom,
 +} from './pdfZoom';
  import type { OpenedPdf, PdfDocument, PdfPage } from './pdfjs';
  
  type OpenPdf = (url: string) => Promise<OpenedPdf>;
-@@ -14,12 +28,26 @@ const openWithPdfJs: OpenPdf = async (url) => (await import('./pdfjs')).openPdf(
+@@ -14,8 +22,6 @@ const openWithPdfJs: OpenPdf = async (url) => (await import('./pdfjs')).openPdf(
  // external: #5823 Android WebView and Chrome report no built-in PDF viewer and leave PDF frames empty.
  const hasBuiltInPdfViewer = (): boolean => navigator.pdfViewerEnabled !== false;
  
 -const PAGE_GAP_PX = 8;
 -
-+// pdf.js names the errors that come from the file itself; anything else (a
-+// dropped connection, an expired token) is a failed read, not a bad PDF.
  const UNREADABLE_PDF_ERRORS = new Set(['InvalidPDFException', 'PasswordException']);
  
  type PageSize = { width: number; height: number };
- 
-+/** A page point that must stay under a screen point once a zoom renders. */
-+type ZoomAnchor = { page: HTMLElement; x: number; y: number; clientX: number; clientY: number; width: number };
-+
-+type TouchPinch = { distance: number; zoom: number };
-+
-+const touchDistance = (a: Touch, b: Touch): number => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-+
-+/**
-+ * One page: a box with the page's proportions at the drawn width, painted only
-+ * while it is within a screen of the visible part. A page that leaves that
-+ * range drops its pixels, so a long document holds a few canvases at a time.
-+ * A deep zoom paints a capped bitmap and lets CSS stretch it, so the canvas
-+ * stays inside what the runtime can allocate.
-+ */
- const PdfPageCanvas: React.FC<{
-   doc: PdfDocument;
-   pageNumber: number;
-@@ -56,7 +84,7 @@ const PdfPageCanvas: React.FC<{
-     void doc.getPage(pageNumber).then((page) => {
+@@ -53,26 +59,37 @@ const PdfPageCanvas: React.FC<{
+     }
+     let cancelled = false;
+     let task: ReturnType<PdfPage['render']> | null = null;
+-    void doc.getPage(pageNumber).then((page) => {
++    const buffer = document.createElement('canvas');
++    const releaseBuffer = () => {
++      buffer.width = 0;
++      buffer.height = 0;
++    };
++    void doc.getPage(pageNumber).then(async (page) => {
        if (cancelled) return;
        const ratio = window.devicePixelRatio || 1;
 -      const viewport = page.getViewport({ scale: (width / size.width) * ratio });
+-      canvas.width = Math.floor(viewport.width);
+-      canvas.height = Math.floor(viewport.height);
+-      task = page.render({ canvas, viewport });
+-      task.promise.catch(() => {});
+-    }).catch(() => {});
 +      const viewport = page.getViewport({ scale: pageRenderScale(width, size, ratio) });
-       canvas.width = Math.floor(viewport.width);
-       canvas.height = Math.floor(viewport.height);
-       task = page.render({ canvas, viewport });
-@@ -66,19 +94,21 @@ const PdfPageCanvas: React.FC<{
++      buffer.width = Math.floor(viewport.width);
++      buffer.height = Math.floor(viewport.height);
++      task = page.render({ canvas: buffer, viewport });
++      await task.promise;
++      if (cancelled) return;
++      canvas.width = buffer.width;
++      canvas.height = buffer.height;
++      canvas.getContext('2d')?.drawImage(buffer, 0, 0);
++    }).catch(() => {}).finally(releaseBuffer);
+     return () => {
        cancelled = true;
        task?.cancel();
++      releaseBuffer();
      };
 -  }, [doc, pageNumber, near, width, size.width]);
 +  }, [doc, pageNumber, near, width, size]);
@@ -261,29 +258,16 @@ index 0ab60cbdc..4c61048f3 100644
      >
        <canvas ref={canvasRef} role="img" aria-label={label} className="block h-full w-full" />
      </div>
-   );
- };
- 
-+/** Pages drawn by pdf.js, for runtimes without a PDF viewer. Fit fills the pane's width; the controls and a pinch zoom in. */
- const PdfPages: React.FC<{
-   src: string;
-   name: string;
-@@ -93,7 +123,13 @@ const PdfPages: React.FC<{
+@@ -93,7 +110,7 @@ const PdfPages: React.FC<{
      | { status: 'ready'; doc: PdfDocument; sizes: PageSize[] }
    >({ status: 'loading' });
    const [scroller, setScroller] = React.useState<HTMLElement | null>(null);
 -  const [width, setWidth] = React.useState(0);
 +  const [fitWidth, setFitWidth] = React.useState(0);
-+  // A multiple of the width fit gives the pages, so 1 is fit. Resizing the
-+  // pane keeps the same zoom rather than a fixed number of pixels.
-+  const [zoom, setZoom] = React.useState(1);
-+  const zoomRef = React.useRef(zoom);
-+  zoomRef.current = zoom;
-+  const anchorRef = React.useRef<ZoomAnchor | null>(null);
  
    React.useEffect(() => {
      if (!src) return;
-@@ -126,19 +162,138 @@ const PdfPages: React.FC<{
+@@ -126,19 +143,40 @@ const PdfPages: React.FC<{
  
    React.useEffect(() => {
      if (!scroller) return;
@@ -297,110 +281,12 @@ index 0ab60cbdc..4c61048f3 100644
  
 -  const pageCount = state.status === 'ready' ? state.sizes.length : null;
 +  const sizes = state.status === 'ready' ? state.sizes : null;
-+  const pageWidth = fitWidth * zoom;
-+  const referenceWidth = pageCssWidth(sizes?.[0]?.width ?? 0);
-+  const ceiling = pdfZoomCeiling(referenceWidth, fitWidth);
-+
-+  const zoomAt = (nextZoom: number, clientX: number, clientY: number) => {
-+    if (!scroller || !sizes || fitWidth <= 0) return;
-+    const clamped = clampPdfZoom(nextZoom, ceiling);
-+    if (clamped === zoom) return;
-+    const rect = scroller.getBoundingClientRect();
-+    const point = pageAtY(sizes, pageWidth, scroller.scrollTop + (clientY - rect.top) - PDF_PAGE_GAP_PX);
-+    if (!point) return;
-+    const page = scroller.querySelector<HTMLElement>(`[data-pdf-page="${point.index}"]`);
-+    if (!page) return;
-+    const pageRect = page.getBoundingClientRect();
-+    anchorRef.current = {
-+      page,
-+      x: clientX - pageRect.left,
-+      y: clientY - pageRect.top,
-+      clientX,
-+      clientY,
-+      width: pageWidth,
-+    };
-+    // Flushed at once so the next wheel or pinch event measures the new width.
-+    flushSync(() => setZoom(clamped));
-+  };
-+
-+  const zoomAtCenter = (nextZoom: number) => {
-+    if (!scroller) return;
-+    const rect = scroller.getBoundingClientRect();
-+    zoomAt(nextZoom, rect.left + scroller.clientWidth / 2, rect.top + scroller.clientHeight / 2);
-+  };
-+
-+  React.useLayoutEffect(() => {
-+    const anchor = anchorRef.current;
-+    anchorRef.current = null;
-+    if (!anchor || !scroller) return;
-+    const ratio = anchor.width > 0 ? (fitWidth * zoom) / anchor.width : 1;
-+    const rect = anchor.page.getBoundingClientRect();
-+    // Screen-space deltas keep the page point where it was, whatever the
-+    // scroller's direction and scroll offset mean in this browser.
-+    scroller.scrollLeft += rect.left + anchor.x * ratio - anchor.clientX;
-+    scroller.scrollTop += rect.top + anchor.y * ratio - anchor.clientY;
-+  }, [zoom, fitWidth, scroller]);
-+
-+  // Native listeners: React's wheel and touch listeners are passive and could
-+  // not stop the page from zooming or scrolling instead of the pages.
-+  const gestureRef = React.useRef({ zoomAt });
-+  gestureRef.current = { zoomAt };
-+  React.useEffect(() => {
-+    const element = scroller;
-+    if (!element) return;
-+    let pinch: TouchPinch | null = null;
-+    const onWheel = (event: WheelEvent) => {
-+      if (!event.ctrlKey && !event.metaKey) return;
-+      event.preventDefault();
-+      gestureRef.current.zoomAt(
-+        zoomRef.current * wheelZoomFactor(event.deltaY, event.deltaMode),
-+        event.clientX,
-+        event.clientY,
-+      );
-+    };
-+    const onTouchStart = (event: TouchEvent) => {
-+      if (event.touches.length !== 2) {
-+        pinch = null;
-+        return;
-+      }
-+      pinch = {
-+        distance: touchDistance(event.touches[0], event.touches[1]),
-+        zoom: zoomRef.current,
-+      };
-+    };
-+    const onTouchMove = (event: TouchEvent) => {
-+      if (!pinch || event.touches.length !== 2 || pinch.distance <= 0) return;
-+      event.preventDefault();
-+      const [first, second] = [event.touches[0], event.touches[1]];
-+      gestureRef.current.zoomAt(
-+        pinch.zoom * (touchDistance(first, second) / pinch.distance),
-+        (first.clientX + second.clientX) / 2,
-+        (first.clientY + second.clientY) / 2,
-+      );
-+    };
-+    const onTouchEnd = (event: TouchEvent) => {
-+      if (event.touches.length < 2) pinch = null;
-+    };
-+    element.addEventListener('wheel', onWheel, { passive: false });
-+    element.addEventListener('touchstart', onTouchStart, { passive: true });
-+    element.addEventListener('touchmove', onTouchMove, { passive: false });
-+    element.addEventListener('touchend', onTouchEnd, { passive: true });
-+    element.addEventListener('touchcancel', onTouchEnd, { passive: true });
-+    return () => {
-+      element.removeEventListener('wheel', onWheel);
-+      element.removeEventListener('touchstart', onTouchStart);
-+      element.removeEventListener('touchmove', onTouchMove);
-+      element.removeEventListener('touchend', onTouchEnd);
-+      element.removeEventListener('touchcancel', onTouchEnd);
-+    };
-+  }, [scroller]);
++  const { zoom, pageWidth, referenceWidth, zoomIn, zoomOut, showActualSize, fit } = usePdfZoom(scroller, sizes, fitWidth);
 +
 +  const pageCount = sizes?.length ?? null;
    const pages = pageCount === null
      ? ''
      : t(pageCount === 1 ? 'filesView.artifact.pdf.pagesSingle' : 'filesView.artifact.pdf.pagesPlural', { pages: pageCount });
-+  // The pages share one drawn width, so the percentage and actual size are
-+  // measured against the first page; differently sized pages report its scale.
 +  const percent = referenceWidth > 0 && pageWidth > 0 ? (pageWidth / referenceWidth) * 100 : 100;
 +  const controlsReady = sizes !== null && fitWidth > 0 && referenceWidth > 0;
  
@@ -415,17 +301,17 @@ index 0ab60cbdc..4c61048f3 100644
 +            atFit={zoom <= 1}
 +            disabled={!controlsReady}
 +            actualDisabled={referenceWidth <= fitWidth}
-+            onZoomOut={() => zoomAtCenter(stepPdfZoom(zoom, -1, ceiling))}
-+            onZoomIn={() => zoomAtCenter(stepPdfZoom(zoom, 1, ceiling))}
-+            onActualSize={() => zoomAtCenter(clampPdfZoom(fitWidth > 0 ? referenceWidth / fitWidth : 1, ceiling))}
-+            onFit={() => zoomAtCenter(1)}
++            onZoomOut={zoomOut}
++            onZoomIn={zoomIn}
++            onActualSize={showActualSize}
++            onFit={fit}
 +          />
 +        )}
 +      />
        {state.status === 'failed' ? (
          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
            <div className="max-w-md typography-ui text-muted-foreground">{t(state.unreadable ? 'filesView.artifact.pdf.loadFailed' : 'filesView.error.readFileFailed')}</div>
-@@ -153,17 +308,16 @@ const PdfPages: React.FC<{
+@@ -153,17 +191,16 @@ const PdfPages: React.FC<{
          <ScrollableOverlay
            ref={setScroller}
            outerClassName="min-h-0 flex-1 bg-[var(--surface-background)]"
@@ -447,19 +333,7 @@ index 0ab60cbdc..4c61048f3 100644
                  scroller={scroller}
                  label={t('filesView.artifact.pdf.pageLabel', { page: index + 1, name })}
                />
-@@ -175,6 +329,11 @@ const PdfPages: React.FC<{
-   );
- };
- 
-+/**
-+ * A PDF in the viewer. Where the runtime has a PDF viewer, the file opens in
-+ * a frame as before; elsewhere pdf.js draws the pages, which zoom by pinch,
-+ * Ctrl/⌘ + wheel and the same controls the image viewer uses.
-+ */
- export const PdfArtifact: React.FC<{
-   src: string;
-   name: string;
-@@ -189,5 +348,5 @@ export const PdfArtifact: React.FC<{
+@@ -189,5 +226,5 @@ export const PdfArtifact: React.FC<{
        </div>
      );
    }
@@ -559,53 +433,33 @@ index 000000000..4ebc17b0d
 +});
 diff --git a/packages/ui/src/components/views/files/previews/pdfZoom.ts b/packages/ui/src/components/views/files/previews/pdfZoom.ts
 new file mode 100644
-index 000000000..1be0b5253
+index 000000000..16d5e09fe
 --- /dev/null
 +++ b/packages/ui/src/components/views/files/previews/pdfZoom.ts
-@@ -0,0 +1,103 @@
-+/** Space the pages keep from the viewer's edges, in CSS pixels (Tailwind `p-2`). */
+@@ -0,0 +1,69 @@
 +export const PDF_PAGE_GAP_PX = 8;
 +
-+/** Fit is the floor: zooming out stops at the width the pane gives the pages. */
 +const MIN_FIT_ZOOM = 1;
-+/** A page may be drawn at most this many times the width fit gives it. */
 +const MAX_FIT_ZOOM = 6;
-+/** The levels the − and + buttons step through, as multiples of fit width. */
 +const ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
 +
-+/**
-+ * A PDF point is 1/72 inch and a CSS pixel is 1/96 inch. Actual size means the
-+ * page's physical size, the same unit a PDF viewer's 100% uses.
-+ */
 +const PDF_POINT_TO_CSS_PX = 96 / 72;
 +
-+/**
-+ * One page's canvas stays inside this many device pixels. Beyond it pdf.js
-+ * paints a smaller bitmap and CSS stretches it, so a deep zoom on a long page
-+ * cannot allocate a canvas the WebView refuses.
-+ */
 +const MAX_CANVAS_PIXELS = 8_000_000;
 +const MAX_CANVAS_SIDE = 8192;
 +
 +type PageSize = { width: number; height: number };
 +
-+/** The width fit gives every page: the pane less the gap on each side. */
 +export const fitPageWidth = (viewportWidth: number): number => (
 +  Math.max(0, viewportWidth - PDF_PAGE_GAP_PX * 2)
 +);
 +
-+/** A page's width at actual size, in CSS pixels. */
 +export const pageCssWidth = (pointWidth: number): number => pointWidth * PDF_POINT_TO_CSS_PX;
 +
-+/** A page's height when it is drawn at `width`, rounded to the pixels the box uses. */
 +export const pageDisplayHeight = (size: PageSize, width: number): number => (
 +  size.width > 0 ? Math.round((width * size.height) / size.width) : 0
 +);
 +
-+/**
-+ * How far the buttons may zoom: six times fit, or the page's own width when
-+ * that is further, so the actual-size button can always reach it.
-+ */
 +export const pdfZoomCeiling = (actualWidth: number, fitWidth: number): number => (
 +  Math.max(MAX_FIT_ZOOM, actualWidth > 0 && fitWidth > 0 ? actualWidth / fitWidth : 0)
 +);
@@ -614,10 +468,6 @@ index 000000000..1be0b5253
 +  Math.min(Math.max(MIN_FIT_ZOOM, zoom), Math.max(MIN_FIT_ZOOM, ceiling))
 +);
 +
-+/**
-+ * The next level from the current zoom, the way the − and + buttons step. A
-+ * zoom with no rung in that direction moves to the ceiling or fit instead.
-+ */
 +export const stepPdfZoom = (zoom: number, direction: 1 | -1, ceiling: number): number => {
 +  const next = direction === 1
 +    ? ZOOM_STEPS.find((step) => step > zoom * 1.001) ?? ceiling
@@ -625,11 +475,6 @@ index 000000000..1be0b5253
 +  return clampPdfZoom(next, ceiling);
 +};
 +
-+/**
-+ * The page under a point that is `y` pixels from the first page's top, and how
-+ * far into that page the point sits. A point in a gap or past the stack anchors
-+ * to the nearest page edge, so a zoom keeps that edge where it is.
-+ */
 +export const pageAtY = (
 +  sizes: ReadonlyArray<PageSize>,
 +  width: number,
@@ -647,11 +492,6 @@ index 000000000..1be0b5253
 +  return { index: last, localY: pageDisplayHeight(sizes[last], width) };
 +};
 +
-+/**
-+ * The scale pdf.js paints a page at, in device pixels. It follows the drawn
-+ * width and the device pixel ratio until the canvas budget or the WebView's
-+ * side limit is reached.
-+ */
 +export const pageRenderScale = (
 +  cssWidth: number,
 +  size: PageSize,
@@ -665,6 +505,172 @@ index 000000000..1be0b5253
 +  const longestSide = Math.max(pixelWidth, pixelHeight);
 +  const sideCap = longestSide > MAX_CANVAS_SIDE ? MAX_CANVAS_SIDE / longestSide : 1;
 +  return (cssWidth / size.width) * devicePixelRatio * Math.min(pixelCap, sideCap);
++};
+diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
+index 35114fa95..40233be1b 100644
+--- a/packages/ui/src/hooks/DOCUMENTATION.md
++++ b/packages/ui/src/hooks/DOCUMENTATION.md
+@@ -135,6 +135,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
+ - `usePreviewOverlay.ts` holds the mount and fade state and the window size the chat's image and Mermaid previews share.
+ - `useImagePreviewGallery` owns which picture the chat's image viewer shows. It rebuilds the gallery from the popup, resets the index when the viewer opens or the popup points at another picture, and moves to the previous or next picture on the arrow keys, which follow the UI direction. The selected picture depends on the popup and on a key listener, so it lives here and `ImagePreviewDialog` stays free of effects.
+ - `useImageViewerZoom` attaches its wheel, touch and Safari gesture listeners natively with `passive: false` on the whole overlay, so a pinch that starts on the margin still zooms. They bind once per opening and per gallery picture and read the current zoom functions through a ref: a resize or a system bar hiding mid-gesture changes those functions, and rebinding would drop the pinch or pan in progress. A new picture rebinds on purpose, dropping the gesture baseline and the pending tap, so a pinch begun on one picture never zooms the next with the old picture's scale. React's wheel and touch listeners are passive and could not stop the page from zooming or scrolling instead of the picture. The behaviour it implements is described in `components/chat/message/DOCUMENTATION.md`.
++- `usePdfZoom` zooms the pdf.js pages in the Files PDF preview. Its wheel and touch listeners are native with `passive: false` on the page scroller for the same reason, and bind once per scroller, reading the current zoom through a ref updated after each render. A zoom is flushed synchronously, so the next wheel or pinch event measures the page width it produced. The behaviour it implements is described in `components/views/files/DOCUMENTATION.md`.
+ 
+ ## Decisions
+ 
+diff --git a/packages/ui/src/hooks/usePdfZoom.ts b/packages/ui/src/hooks/usePdfZoom.ts
+new file mode 100644
+index 000000000..c537ad6b7
+--- /dev/null
++++ b/packages/ui/src/hooks/usePdfZoom.ts
+@@ -0,0 +1,148 @@
++import React from 'react';
++import { flushSync } from 'react-dom';
++
++import { wheelZoomFactor } from '@/components/views/files/previews/imageZoom';
++import {
++  PDF_PAGE_GAP_PX,
++  clampPdfZoom,
++  pageAtY,
++  pageCssWidth,
++  pdfZoomCeiling,
++  stepPdfZoom,
++} from '@/components/views/files/previews/pdfZoom';
++
++type PageSize = { width: number; height: number };
++
++type PageAnchor = { page: HTMLElement; x: number; y: number; offsetX: number; offsetY: number };
++
++type TouchPinch = { distance: number; zoom: number; anchor: PageAnchor };
++
++const touchDistance = (a: Touch, b: Touch): number => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
++
++const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), max);
++
++export const usePdfZoom = (
++  scroller: HTMLElement | null,
++  sizes: ReadonlyArray<PageSize> | null,
++  fitWidth: number,
++) => {
++  const [keptZoom, setKeptZoom] = React.useState(1);
++
++  const referenceWidth = pageCssWidth(sizes?.[0]?.width ?? 0);
++  const ceiling = pdfZoomCeiling(referenceWidth, fitWidth);
++  const zoom = clampPdfZoom(keptZoom, ceiling);
++  const pageWidth = fitWidth * zoom;
++
++  const anchorAt = (clientX: number, clientY: number): PageAnchor | null => {
++    if (!scroller || !sizes || fitWidth <= 0) return null;
++    const rect = scroller.getBoundingClientRect();
++    const point = pageAtY(sizes, pageWidth, scroller.scrollTop + (clientY - rect.top) - PDF_PAGE_GAP_PX);
++    if (!point) return null;
++    const page = scroller.querySelector<HTMLElement>(`[data-pdf-page="${point.index}"]`);
++    if (!page) return null;
++    const pageRect = page.getBoundingClientRect();
++    const x = clamp(clientX, pageRect.left, pageRect.right);
++    const y = clamp(clientY, pageRect.top, pageRect.bottom);
++    return {
++      page,
++      x: (x - pageRect.left) / pageWidth,
++      y: (y - pageRect.top) / pageWidth,
++      offsetX: x - clientX,
++      offsetY: y - clientY,
++    };
++  };
++
++  const zoomAround = (anchor: PageAnchor, nextZoom: number, clientX: number, clientY: number) => {
++    if (!scroller) return;
++    const clamped = clampPdfZoom(nextZoom, ceiling);
++    if (clamped !== zoom) flushSync(() => setKeptZoom(clamped));
++    const width = fitWidth * clamped;
++    const rect = anchor.page.getBoundingClientRect();
++    scroller.scrollLeft += rect.left + anchor.x * width - (clientX + anchor.offsetX);
++    scroller.scrollTop += rect.top + anchor.y * width - (clientY + anchor.offsetY);
++  };
++
++  const zoomAt = (nextZoom: number, clientX: number, clientY: number) => {
++    if (clampPdfZoom(nextZoom, ceiling) === zoom) return;
++    const anchor = anchorAt(clientX, clientY);
++    if (anchor) zoomAround(anchor, nextZoom, clientX, clientY);
++  };
++
++  const zoomAtCenter = (nextZoom: number) => {
++    if (!scroller || clampPdfZoom(nextZoom, ceiling) === zoom) return;
++    const rect = scroller.getBoundingClientRect();
++    const centerX = rect.left + scroller.clientWidth / 2;
++    const centerY = rect.top + scroller.clientHeight / 2;
++    const atCenter = anchorAt(centerX, centerY);
++    if (!atCenter) return;
++    const pageRect = atCenter.page.getBoundingClientRect();
++    const anchor = atCenter.offsetY >= 0 ? atCenter : anchorAt(
++      centerX,
++      (Math.max(pageRect.top, rect.top) + Math.min(pageRect.bottom, rect.bottom)) / 2,
++    );
++    if (anchor) zoomAround(anchor, nextZoom, centerX, centerY);
++  };
++
++  const gestureRef = React.useRef({ zoom, zoomAt, anchorAt, zoomAround });
++
++  React.useLayoutEffect(() => {
++    gestureRef.current = { zoom, zoomAt, anchorAt, zoomAround };
++  });
++
++  React.useEffect(() => {
++    const element = scroller;
++    if (!element) return;
++    let pinch: TouchPinch | null = null;
++    const midpoint = (a: Touch, b: Touch) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
++    const onWheel = (event: WheelEvent) => {
++      if (!event.ctrlKey && !event.metaKey) return;
++      event.preventDefault();
++      const { zoom: current, zoomAt: zoomTo } = gestureRef.current;
++      zoomTo(current * wheelZoomFactor(event.deltaY, event.deltaMode), event.clientX, event.clientY);
++    };
++    const onTouchStart = (event: TouchEvent) => {
++      pinch = null;
++      if (event.touches.length !== 2) return;
++      const [first, second] = [event.touches[0], event.touches[1]];
++      const center = midpoint(first, second);
++      const anchor = gestureRef.current.anchorAt(center.x, center.y);
++      if (anchor) pinch = { distance: touchDistance(first, second), zoom: gestureRef.current.zoom, anchor };
++    };
++    const onTouchMove = (event: TouchEvent) => {
++      if (!pinch || event.touches.length !== 2 || pinch.distance <= 0) return;
++      if (!event.cancelable) {
++        pinch = null;
++        return;
++      }
++      event.preventDefault();
++      const [first, second] = [event.touches[0], event.touches[1]];
++      const center = midpoint(first, second);
++      gestureRef.current.zoomAround(pinch.anchor, pinch.zoom * (touchDistance(first, second) / pinch.distance), center.x, center.y);
++    };
++    const onTouchEnd = (event: TouchEvent) => {
++      if (event.touches.length < 2) pinch = null;
++    };
++    element.addEventListener('wheel', onWheel, { passive: false });
++    element.addEventListener('touchstart', onTouchStart, { passive: true });
++    element.addEventListener('touchmove', onTouchMove, { passive: false });
++    element.addEventListener('touchend', onTouchEnd, { passive: true });
++    element.addEventListener('touchcancel', onTouchEnd, { passive: true });
++    return () => {
++      element.removeEventListener('wheel', onWheel);
++      element.removeEventListener('touchstart', onTouchStart);
++      element.removeEventListener('touchmove', onTouchMove);
++      element.removeEventListener('touchend', onTouchEnd);
++      element.removeEventListener('touchcancel', onTouchEnd);
++    };
++  }, [scroller]);
++
++  return {
++    zoom,
++    pageWidth,
++    referenceWidth,
++    zoomIn: () => zoomAtCenter(stepPdfZoom(zoom, 1, ceiling)),
++    zoomOut: () => zoomAtCenter(stepPdfZoom(zoom, -1, ceiling)),
++    showActualSize: () => zoomAtCenter(fitWidth > 0 ? referenceWidth / fitWidth : 1),
++    fit: () => zoomAtCenter(1),
++  };
 +};
 diff --git a/packages/ui/src/lib/i18n/messages/file-artifacts.i18n.ts b/packages/ui/src/lib/i18n/messages/file-artifacts.i18n.ts
 index 78090d540..8936176e6 100644
