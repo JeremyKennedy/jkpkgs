@@ -1,8 +1,8 @@
 diff --git a/packages/ui/src/components/chat/composer/DOCUMENTATION.md b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
-index 9d4557e9e..4c2ab0777 100644
+index eae65dc..fdd1a2f 100644
 --- a/packages/ui/src/components/chat/composer/DOCUMENTATION.md
 +++ b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
-@@ -2504,7 +2504,10 @@ callbacks target the comment draft (insert-and-send attaches; it never sends).
+@@ -2552,7 +2552,10 @@ callbacks target the comment draft (insert-and-send attaches; it never sends).
  While it is mounted, the composer's wrapper-level dictation engine is not:
  the comment engine takes the form's addressed dictation events, and a
  transcript meant for one editor must not reach the other. A
@@ -15,7 +15,7 @@ index 9d4557e9e..4c2ab0777 100644
  The comment editor reuses `ComposerEditor` with `dataChatInput="comment"` so
  the `data-chat-input="true"` helpers (`focusChatInput`, shortcut guards) keep
 diff --git a/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx b/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx
-index 6b972c0a3..e38706341 100644
+index 88222de..76aade5 100644
 --- a/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx
 +++ b/packages/ui/src/components/chat/composer/comment/MobileCommentComposer.tsx
 @@ -76,6 +76,12 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }:
@@ -40,7 +40,7 @@ index 6b972c0a3..e38706341 100644
                  {fieldPicker.picker}
                  <ComposerEditor
                      ref={editorRef}
-@@ -163,7 +169,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }:
+@@ -164,7 +170,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }:
                          sendIconSizeClass={SEND_ICON_SIZE_CLASS}
                          onInsert={handlers.onDictationInsert}
                          onInsertAndSend={handlers.onDictationInsertAndSend}
@@ -50,18 +50,10 @@ index 6b972c0a3..e38706341 100644
                  </div>
                  <Button
 diff --git a/packages/ui/src/components/dictation/ComposerDictation.tsx b/packages/ui/src/components/dictation/ComposerDictation.tsx
-index c0b041185..fa50c4fd3 100644
+index 057a2e0..29ddab0 100644
 --- a/packages/ui/src/components/dictation/ComposerDictation.tsx
 +++ b/packages/ui/src/components/dictation/ComposerDictation.tsx
-@@ -6,6 +6,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
- import { cn } from '@/lib/utils';
- import { runtimeFetch } from '@/lib/runtime-fetch';
- import { useDictation } from '@/hooks/useDictation';
-+import { canRetryDictationFailure, dictationErrorText } from '@/lib/dictation/dictationFailure';
- import { useWaitingBlink } from '@/hooks/useDurationTicker';
- import { DictationWaveform } from '@/components/dictation/DictationWaveform';
- import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
-@@ -150,6 +151,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
+@@ -155,6 +155,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
  
      const shown = supported && (dictationEnabled || status !== 'idle');
      const isModelDownloading = status === 'recording' && errorReason === 'model_download_in_progress';
@@ -69,7 +61,7 @@ index c0b041185..fa50c4fd3 100644
      const downloadPercent = useModelDownloadProgress(isModelDownloading);
  
      const statusRef = React.useRef(status);
-@@ -415,12 +417,12 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
+@@ -435,12 +436,12 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                              )}
                              {status === 'failed' ? (
                                  <p className="typography-meta mt-1" style={{ color: currentTheme.colors.status.error }}>
@@ -85,7 +77,7 @@ index c0b041185..fa50c4fd3 100644
                                  </p>
                              ) : null}
                          </div>
-@@ -506,16 +508,18 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
+@@ -526,16 +527,18 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                      >
                                          <Icon name="close" className={iconSizeClass} />
                                      </button>
@@ -115,7 +107,7 @@ index c0b041185..fa50c4fd3 100644
                                          <button
                                              type="button"
 diff --git a/packages/ui/src/components/dictation/DOCUMENTATION.md b/packages/ui/src/components/dictation/DOCUMENTATION.md
-index 719a835a6..0b0ae4f43 100644
+index 533a6c9..0b1c61a 100644
 --- a/packages/ui/src/components/dictation/DOCUMENTATION.md
 +++ b/packages/ui/src/components/dictation/DOCUMENTATION.md
 @@ -8,7 +8,8 @@ This module owns composer and plain-field dictation controls, composer overlay i
@@ -126,10 +118,41 @@ index 719a835a6..0b0ae4f43 100644
 +- A failed field recording keeps its audio until the user retries or discards it. The notice is the only way out, because the field may be hidden or gone: Insert when there is partial text, otherwise Discard, and Retry when `canRetryDictationFailure` allows it.
 +- Every failed dictation view shows Retry only when `canRetryDictationFailure(errorReason)` is true. A failure with no audio to replay (`hooks/DOCUMENTATION.md`, *Read-aloud, TTS and dictation*) offers Discard alone.
  - A context panel in its own window holds its close until its recordings end, since closing the window ends the microphone and the audio with it.
+ - A composer inside a chat column publishes its active recording to that column (`lib/dictation/composerRecording.ts`). The column keeps the composer mounted while the recording is not idle and shows it in its read-only row with `DictationStatusControls`, the same row a plain field shows; that row's check confirms like the overlay's check.
  - Only 1 composer per window owns microphone capture and its keyboard confirmation. Inline controls leave the global dictation shortcut to the composer, because another listener can start 2 recordings from 1 key press.
- - `onStart` runs once when dictation leaves idle, before the delayed transcript arrives, so the host associates it with the draft visible at recording start. `onSendStart` runs at each **Insert and send** confirmation, so the host captures the target the user confirmed; it also lets the mobile host hold the composer open until asynchronous insertion or submission settles.
+diff --git a/packages/ui/src/components/dictation/DictationStatusControls.tsx b/packages/ui/src/components/dictation/DictationStatusControls.tsx
+index bfe3038..b99e93c 100644
+--- a/packages/ui/src/components/dictation/DictationStatusControls.tsx
++++ b/packages/ui/src/components/dictation/DictationStatusControls.tsx
+@@ -6,6 +6,7 @@ import { DictationWaveform } from '@/components/dictation/DictationWaveform';
+ import { ButtonTooltip } from '@/components/ui/action-toolbar';
+ import { useWaitingBlink } from '@/hooks/useDurationTicker';
+ import type { DictationStatusActions, FieldRecordingView } from '@/lib/dictation/fieldDictation';
++import { canRetryDictationFailure, dictationErrorText } from '@/lib/dictation/dictationFailure';
+ import { useI18n } from '@/lib/i18n';
+ import { cn } from '@/lib/utils';
+ 
+@@ -79,14 +80,16 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
+   if (status === 'failed') {
+     const failedActions: Array<{ key: string; label: string; icon: IconName; run: () => void }> = [
+       { key: 'discard', label: t('chat.dictation.discard'), icon: 'close', run: () => actions?.discard() },
+-      { key: 'retry', label: t('chat.dictation.retry'), icon: 'refresh', run: () => actions?.retry() },
+     ];
++    if (canRetryDictationFailure(errorReason)) {
++      failedActions.push({ key: 'retry', label: t('chat.dictation.retry'), icon: 'refresh', run: () => actions?.retry() });
++    }
+     if (partialTranscript.trim()) {
+       failedActions.push({ key: 'insert', label: t('chat.dictation.insert'), icon: 'check', run: () => actions?.acceptPartial() });
+     }
+     return (
+       <>
+-        <span role="status" title={error ?? undefined} className="min-w-0 truncate typography-meta text-[var(--status-error-text)]">
++        <span role="status" title={dictationErrorText(t, error, errorReason) ?? undefined} className="min-w-0 truncate typography-meta text-[var(--status-error-text)]">
+           {t('chat.dictation.failed')}
+         </span>
+         {failedActions.map(({ key, label, icon, run }) => (
 diff --git a/packages/ui/src/components/dictation/FieldDictationHost.tsx b/packages/ui/src/components/dictation/FieldDictationHost.tsx
-index 6de419c18..f047e915b 100644
+index 6de419c..f047e91 100644
 --- a/packages/ui/src/components/dictation/FieldDictationHost.tsx
 +++ b/packages/ui/src/components/dictation/FieldDictationHost.tsx
 @@ -6,7 +6,7 @@ import type { DictationClient } from '@/lib/dictation/dictation-client';
@@ -165,39 +188,8 @@ index 6de419c18..f047e915b 100644
  );
  
  const FieldRecordingEngine: React.FC<{ id: number; insert: FieldRecording['insert']; client?: DictationClient }> = ({ id, insert, client }) => {
-diff --git a/packages/ui/src/components/dictation/InlineDictationButton.tsx b/packages/ui/src/components/dictation/InlineDictationButton.tsx
-index 1e21c045b..8c778fc28 100644
---- a/packages/ui/src/components/dictation/InlineDictationButton.tsx
-+++ b/packages/ui/src/components/dictation/InlineDictationButton.tsx
-@@ -6,6 +6,7 @@ import { DictationWaveform } from '@/components/dictation/DictationWaveform';
- import { ButtonTooltip } from '@/components/ui/action-toolbar';
- import { useWaitingBlink } from '@/hooks/useDurationTicker';
- import { cancelFieldDictation, finishFieldDictation, startFieldDictation, useFieldRecording } from '@/lib/dictation/fieldDictation';
-+import { canRetryDictationFailure, dictationErrorText } from '@/lib/dictation/dictationFailure';
- import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
- import { isVSCodeRuntime } from '@/lib/desktop';
- import { useI18n } from '@/lib/i18n';
-@@ -97,14 +98,16 @@ export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
-   if (status === 'failed') {
-     const failedActions: Array<{ key: string; label: string; icon: IconName; run: () => void }> = [
-       { key: 'discard', label: t('chat.dictation.discard'), icon: 'close', run: () => actions?.discardFailedDictation() },
--      { key: 'retry', label: t('chat.dictation.retry'), icon: 'refresh', run: () => void actions?.retryFailedDictation() },
-     ];
-+    if (canRetryDictationFailure(errorReason)) {
-+      failedActions.push({ key: 'retry', label: t('chat.dictation.retry'), icon: 'refresh', run: () => void actions?.retryFailedDictation() });
-+    }
-     if (partialTranscript.trim()) {
-       failedActions.push({ key: 'insert', label: t('chat.dictation.insert'), icon: 'check', run: () => { actions?.acceptPartialTranscript(); } });
-     }
-     return (
-       <>
--        <span role="status" title={error ?? undefined} className="min-w-0 truncate typography-meta text-[var(--status-error-text)]">
-+        <span role="status" title={dictationErrorText(t, error, errorReason) ?? undefined} className="min-w-0 truncate typography-meta text-[var(--status-error-text)]">
-           {t('chat.dictation.failed')}
-         </span>
-         {failedActions.map(({ key, label, icon, run }) => (
 diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
-index 40233be1b..e78306db2 100644
+index 12011f9..34493a9 100644
 --- a/packages/ui/src/hooks/DOCUMENTATION.md
 +++ b/packages/ui/src/hooks/DOCUMENTATION.md
 @@ -63,6 +63,12 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
@@ -213,7 +205,7 @@ index 40233be1b..e78306db2 100644
  - Cancelling dictation dismisses the overlay immediately. Tearing down the audio graph can take about a second on mobile WebViews and must not delay the visible response.
  - `useCustomServerVoices` keeps each answer with the server URL and runtime it was read for, and shows it only while both still match, so editing the address hides the old server's voices at once. It reads only a committed address (the one saved on open, on leaving the URL field, on Enter or on clearing it; the Dictation address also when the settings sync changes it, as `useCustomServerAddress` follows the address of a field it is given while that field is not focused), never a keystroke in between, only while the field still shows that address, and only after the voice keys have loaded, so a key an earlier build kept in the browser has moved to the server first. A later read for the same URL (a saved key, Retry) drops an earlier one still in flight, and a key save keeps the shown list until the new answer arrives. A failed read is never reported as a server without a list; only a 404 or 405 from an OpenChamber server too old to have the route is. Retry keeps the shown line until the new answer arrives.
  - `useKeyProviders` reads the OpenCode providers that have a key, with what each means for the committed address. It reports `failed` when the read fails, so Settings shows an error and Retry, not an empty list. It keeps an answer with the address it was read for and shows only the provider list from an older address, with `matches` and `approved` cleared, so a half-typed address never selects a provider. The Key choice in Settings → Voice preselects the provider the server's `matches` names when the user has not chosen; a preselected provider is still asked about like any other, and its key goes only after the user taps Send key for that provider and server (`approved`). The browser sends only the user's choice (`keyProvider`: an id, `''` for none, absent while unchosen) and the server applies the same rule when it sends the key. The hook reads the list again on Retry of a failed voice-list read and after any Send key (`markKeyProvidersStale`, which every Key choice listens to), so a key that changed while Settings stayed open shows Send key again and a grant given in Dictation clears the same prompt in read-aloud, and vice versa. The voice list reads again only for a grant on its own server (`markKeyProvidersStale` carries the origin of an `added` or `kept` approval, and of Retry); a refused or failed approval, or a grant for another server, leaves a working list alone. A refusal is shown only for the provider, server and runtime it was sent for. An approval that fails (the request cannot be made, or the answer is not JSON or is a 5xx) shows its own line, "The approval could not be saved. Try again.", under the same rule, and Send key stays for another tap; when the provider list then cannot be read either, the field shows that error and Retry instead.
-@@ -163,6 +169,10 @@ The chat root is managed by the server and is not the project the user was last
+@@ -164,6 +170,10 @@ The chat root is managed by the server and is not the project the user was last
  
  `document.visibilityState` and `hasFocus()` are unreliable in a WKWebView. The app reported itself hidden while foregrounded, and the server's focus gate stopped suppressing push. The shell event is authoritative.
  
@@ -225,7 +217,7 @@ index 40233be1b..e78306db2 100644
  
  A long opening sentence delays the first audio. Splitting it at a comma or semicolon helps only there; clause splits inside every sentence chop prosody, and later chunks are hidden by playback of the previous one.
 diff --git a/packages/ui/src/hooks/useDictation.capture.test.tsx b/packages/ui/src/hooks/useDictation.capture.test.tsx
-index 37c2f1f70..504287021 100644
+index 37c2f1f..5042870 100644
 --- a/packages/ui/src/hooks/useDictation.capture.test.tsx
 +++ b/packages/ui/src/hooks/useDictation.capture.test.tsx
 @@ -97,16 +97,16 @@ const startWhilePromptOpen = () => {
@@ -265,7 +257,7 @@ index 37c2f1f70..504287021 100644
              const next = dictation.startDictation();
              prompts[1].grant();
 diff --git a/packages/ui/src/hooks/useDictation.test.ts b/packages/ui/src/hooks/useDictation.test.ts
-index 018f7cf19..e2fea5305 100644
+index 018f7cf..e2fea53 100644
 --- a/packages/ui/src/hooks/useDictation.test.ts
 +++ b/packages/ui/src/hooks/useDictation.test.ts
 @@ -1,9 +1,10 @@
@@ -473,7 +465,7 @@ index 018f7cf19..e2fea5305 100644
  
      test('a missing model is reported but does not end the recording', async () => {
 diff --git a/packages/ui/src/hooks/useDictation.ts b/packages/ui/src/hooks/useDictation.ts
-index 13637f6d2..8414b3a99 100644
+index 13637f6..8414b3a 100644
 --- a/packages/ui/src/hooks/useDictation.ts
 +++ b/packages/ui/src/hooks/useDictation.ts
 @@ -3,12 +3,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
@@ -632,7 +624,7 @@ index 13637f6d2..8414b3a99 100644
      const retryFailedDictation = useCallback(async (): Promise<string | null> => {
          const gate = actionGateRef.current;
 diff --git a/packages/ui/src/hooks/useFieldRecordingEngine.ts b/packages/ui/src/hooks/useFieldRecordingEngine.ts
-index 54d456ffb..631a6ff61 100644
+index 54d456f..631a6ff 100644
 --- a/packages/ui/src/hooks/useFieldRecordingEngine.ts
 +++ b/packages/ui/src/hooks/useFieldRecordingEngine.ts
 @@ -5,6 +5,7 @@ import { useDictation } from '@/hooks/useDictation';
@@ -678,7 +670,7 @@ index 54d456ffb..631a6ff61 100644
  
  export const useCloseWindowAfterRecordings = (busy: boolean): void => {
 diff --git a/packages/ui/src/lib/dictation/DOCUMENTATION.md b/packages/ui/src/lib/dictation/DOCUMENTATION.md
-index da1fca616..bf087223f 100644
+index da1fca6..bf08722 100644
 --- a/packages/ui/src/lib/dictation/DOCUMENTATION.md
 +++ b/packages/ui/src/lib/dictation/DOCUMENTATION.md
 @@ -2,7 +2,7 @@
@@ -692,7 +684,7 @@ index da1fca616..bf087223f 100644
  
 diff --git a/packages/ui/src/lib/dictation/dictationFailure.ts b/packages/ui/src/lib/dictation/dictationFailure.ts
 new file mode 100644
-index 000000000..244704d90
+index 0000000..244704d
 --- /dev/null
 +++ b/packages/ui/src/lib/dictation/dictationFailure.ts
 @@ -0,0 +1,31 @@
@@ -728,10 +720,10 @@ index 000000000..244704d90
 +    return key ? t(key) : null;
 +};
 diff --git a/packages/ui/src/lib/i18n/messages/ar.ts b/packages/ui/src/lib/i18n/messages/ar.ts
-index 850a5c6d2..e8c064caf 100644
+index aa7fe49..7eb5430 100644
 --- a/packages/ui/src/lib/i18n/messages/ar.ts
 +++ b/packages/ui/src/lib/i18n/messages/ar.ts
-@@ -2686,6 +2686,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2690,6 +2690,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': 'إدراج وإرسال',
    'chat.dictation.retry': 'إعادة محاولة التفريغ النصي',
    'chat.dictation.discard': 'تجاهل التسجيل',
@@ -742,10 +734,10 @@ index 850a5c6d2..e8c064caf 100644
    'chat.snippetAutocomplete.empty': 'لم يتم العثور على مقتطفات',
    'chat.snippetAutocomplete.footer': '↑↓ للتنقل • Enter للاختيار • Esc للإغلاق',
 diff --git a/packages/ui/src/lib/i18n/messages/de.ts b/packages/ui/src/lib/i18n/messages/de.ts
-index e3e27c411..d99e78ba9 100644
+index 0cdb382..e1b060c 100644
 --- a/packages/ui/src/lib/i18n/messages/de.ts
 +++ b/packages/ui/src/lib/i18n/messages/de.ts
-@@ -2508,6 +2508,9 @@ export const dict = {
+@@ -2515,6 +2515,9 @@ export const dict = {
    'chat.dictation.insertAndSend': 'Einfügen und senden',
    'chat.dictation.retry': 'Transkription erneut versuchen',
    'chat.dictation.discard': 'Aufnahme verwerfen',
@@ -756,10 +748,10 @@ index e3e27c411..d99e78ba9 100644
    'chat.snippetAutocomplete.empty': 'Keine Snippets gefunden',
    'chat.snippetAutocomplete.footer': '↑↓ navigieren • Enter auswählen • Esc schließen',
 diff --git a/packages/ui/src/lib/i18n/messages/en.ts b/packages/ui/src/lib/i18n/messages/en.ts
-index bdcdb86a1..8fb66502c 100644
+index 3ce6461..7310964 100644
 --- a/packages/ui/src/lib/i18n/messages/en.ts
 +++ b/packages/ui/src/lib/i18n/messages/en.ts
-@@ -2795,6 +2795,9 @@ export const dict = {
+@@ -2802,6 +2802,9 @@ export const dict = {
    'chat.dictation.insertAndSend': 'Insert and send',
    'chat.dictation.retry': 'Retry transcription',
    'chat.dictation.discard': 'Discard recording',
@@ -770,10 +762,10 @@ index bdcdb86a1..8fb66502c 100644
    'chat.snippetAutocomplete.empty': 'No snippets found',
    'chat.snippetAutocomplete.footer': '↑↓ navigate • Enter select • Esc close',
 diff --git a/packages/ui/src/lib/i18n/messages/es.ts b/packages/ui/src/lib/i18n/messages/es.ts
-index a4e473179..103caa7c7 100644
+index 077ef37..9b2bcc9 100644
 --- a/packages/ui/src/lib/i18n/messages/es.ts
 +++ b/packages/ui/src/lib/i18n/messages/es.ts
-@@ -2021,6 +2021,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2028,6 +2028,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': 'Insertar y enviar',
    'chat.dictation.retry': 'Reintentar transcripción',
    'chat.dictation.discard': 'Descartar grabación',
@@ -784,10 +776,10 @@ index a4e473179..103caa7c7 100644
    "chat.appLink.confirm.title": "¿Abrir este enlace en otra aplicación?",
    "chat.appLink.confirm.description": "Este enlace del chat usa el protocolo {scheme} y se abrirá en otra aplicación.",
 diff --git a/packages/ui/src/lib/i18n/messages/fr.ts b/packages/ui/src/lib/i18n/messages/fr.ts
-index a9bbacfce..d1d493825 100644
+index 2ec87b1..611c665 100644
 --- a/packages/ui/src/lib/i18n/messages/fr.ts
 +++ b/packages/ui/src/lib/i18n/messages/fr.ts
-@@ -2497,6 +2497,9 @@ export const dict = {
+@@ -2503,6 +2503,9 @@ export const dict = {
    'chat.dictation.insertAndSend': 'Insérer et envoyer',
    'chat.dictation.retry': 'Réessayer la transcription',
    'chat.dictation.discard': 'Abandonner l\'enregistrement',
@@ -798,10 +790,10 @@ index a9bbacfce..d1d493825 100644
    'chat.snippetAutocomplete.empty': 'Aucun extrait trouvé',
    'chat.snippetAutocomplete.footer': '↑↓ naviguer • Entrer sélectionner • Esc fermer',
 diff --git a/packages/ui/src/lib/i18n/messages/he.ts b/packages/ui/src/lib/i18n/messages/he.ts
-index bbf5dfcfe..0d2c7f229 100644
+index d472454..0ab68a7 100644
 --- a/packages/ui/src/lib/i18n/messages/he.ts
 +++ b/packages/ui/src/lib/i18n/messages/he.ts
-@@ -2685,6 +2685,9 @@ export const dict = {
+@@ -2689,6 +2689,9 @@ export const dict = {
    'chat.dictation.insertAndSend': 'הוסף ושלח',
    'chat.dictation.retry': 'נסה לתמלל שוב',
    'chat.dictation.discard': 'מחק הקלטה',
@@ -812,10 +804,10 @@ index bbf5dfcfe..0d2c7f229 100644
    'chat.snippetAutocomplete.empty': 'לא נמצאו קטעי קוד',
    'chat.snippetAutocomplete.footer': '↑↓ ניווט • Enter בחירה • Esc סגירה',
 diff --git a/packages/ui/src/lib/i18n/messages/ja.ts b/packages/ui/src/lib/i18n/messages/ja.ts
-index 9f0e7ca79..023921479 100644
+index 01d4950..098525e 100644
 --- a/packages/ui/src/lib/i18n/messages/ja.ts
 +++ b/packages/ui/src/lib/i18n/messages/ja.ts
-@@ -2791,6 +2791,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2798,6 +2798,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': '挿入して送信',
    'chat.dictation.retry': '文字起こしを再試行',
    'chat.dictation.discard': '録音を破棄',
@@ -826,10 +818,10 @@ index 9f0e7ca79..023921479 100644
    'chat.snippetAutocomplete.empty': 'スニペットが見つかりません',
    'chat.snippetAutocomplete.footer': '↑↓ 移動 • Enter 選択 • Esc 閉じる',
 diff --git a/packages/ui/src/lib/i18n/messages/ko.ts b/packages/ui/src/lib/i18n/messages/ko.ts
-index d60025889..531a94abf 100644
+index 6aede0d..1dfb415 100644
 --- a/packages/ui/src/lib/i18n/messages/ko.ts
 +++ b/packages/ui/src/lib/i18n/messages/ko.ts
-@@ -2795,6 +2795,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2802,6 +2802,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': '삽입 후 전송',
    'chat.dictation.retry': '변환 다시 시도',
    'chat.dictation.discard': '녹음 삭제',
@@ -840,10 +832,10 @@ index d60025889..531a94abf 100644
    'chat.snippetAutocomplete.empty': '스니펫을 찾을 수 없음',
    'chat.snippetAutocomplete.footer': '↑↓ 이동 • Enter 선택 • Esc 닫기',
 diff --git a/packages/ui/src/lib/i18n/messages/nl.ts b/packages/ui/src/lib/i18n/messages/nl.ts
-index 7c181b69c..d5d136afa 100644
+index 158698d..4357e6c 100644
 --- a/packages/ui/src/lib/i18n/messages/nl.ts
 +++ b/packages/ui/src/lib/i18n/messages/nl.ts
-@@ -2795,6 +2795,9 @@ export const dict = {
+@@ -2802,6 +2802,9 @@ export const dict = {
    'chat.dictation.insertAndSend': 'Invoegen en verzenden',
    'chat.dictation.retry': 'Transcriptie opnieuw proberen',
    'chat.dictation.discard': 'Opname weggooien',
@@ -854,10 +846,10 @@ index 7c181b69c..d5d136afa 100644
    'chat.snippetAutocomplete.empty': 'Geen fragmenten gevonden',
    'chat.snippetAutocomplete.footer': '↑↓ navigeren • Enter selecteren • Esc sluiten',
 diff --git a/packages/ui/src/lib/i18n/messages/pl.ts b/packages/ui/src/lib/i18n/messages/pl.ts
-index 96fca0132..a4e804e0c 100644
+index fbb1083..c587d33 100644
 --- a/packages/ui/src/lib/i18n/messages/pl.ts
 +++ b/packages/ui/src/lib/i18n/messages/pl.ts
-@@ -1560,6 +1560,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -1566,6 +1566,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': 'Wstaw i wyślij',
    'chat.dictation.retry': 'Ponów transkrypcję',
    'chat.dictation.discard': 'Odrzuć nagranie',
@@ -868,10 +860,10 @@ index 96fca0132..a4e804e0c 100644
    'chat.snippetAutocomplete.empty': 'Nie znaleziono fragmentów',
    'chat.snippetAutocomplete.footer': '↑↓ nawigacja • Enter wybierz • Esc zamknij',
 diff --git a/packages/ui/src/lib/i18n/messages/pt-BR.ts b/packages/ui/src/lib/i18n/messages/pt-BR.ts
-index d54d8492a..12a27699b 100644
+index e6a4cb7..ac4f234 100644
 --- a/packages/ui/src/lib/i18n/messages/pt-BR.ts
 +++ b/packages/ui/src/lib/i18n/messages/pt-BR.ts
-@@ -2021,6 +2021,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2028,6 +2028,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': 'Inserir e enviar',
    'chat.dictation.retry': 'Tentar transcrever novamente',
    'chat.dictation.discard': 'Descartar gravação',
@@ -882,10 +874,10 @@ index d54d8492a..12a27699b 100644
    "chat.appLink.confirm.title": "Abrir este link em outro aplicativo?",
    "chat.appLink.confirm.description": "Este link do chat usa o protocolo {scheme} e será aberto em outro aplicativo.",
 diff --git a/packages/ui/src/lib/i18n/messages/tr.ts b/packages/ui/src/lib/i18n/messages/tr.ts
-index 2c60885fc..3e7862301 100644
+index bf969ff..6816bb0 100644
 --- a/packages/ui/src/lib/i18n/messages/tr.ts
 +++ b/packages/ui/src/lib/i18n/messages/tr.ts
-@@ -2624,6 +2624,9 @@ export const dict = {
+@@ -2631,6 +2631,9 @@ export const dict = {
    'chat.dictation.insertAndSend': 'Ekle ve gönder',
    'chat.dictation.retry': 'Yazıya dökmeyi yeniden dene',
    'chat.dictation.discard': 'Kaydı iptal et',
@@ -896,10 +888,10 @@ index 2c60885fc..3e7862301 100644
    'chat.snippetAutocomplete.empty': 'Snippet bulunamadı',
    'chat.snippetAutocomplete.footer': '↑↓ gezin • Enter seç • Esc kapat',
 diff --git a/packages/ui/src/lib/i18n/messages/uk.ts b/packages/ui/src/lib/i18n/messages/uk.ts
-index e14b068ac..8f1af7705 100644
+index 8601d52..369b605 100644
 --- a/packages/ui/src/lib/i18n/messages/uk.ts
 +++ b/packages/ui/src/lib/i18n/messages/uk.ts
-@@ -2021,6 +2021,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2028,6 +2028,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': 'Вставити й надіслати',
    'chat.dictation.retry': 'Повторити розшифровку',
    'chat.dictation.discard': 'Відхилити запис',
@@ -910,10 +902,10 @@ index e14b068ac..8f1af7705 100644
    "chat.appLink.confirm.title": "Відкрити це посилання в іншій програмі?",
    "chat.appLink.confirm.description": "Це посилання з чату використовує протокол {scheme} і буде відкрито в іншій програмі.",
 diff --git a/packages/ui/src/lib/i18n/messages/zh-CN.ts b/packages/ui/src/lib/i18n/messages/zh-CN.ts
-index 8dc7e3967..7c54d7cca 100644
+index abfc31c..1fa78ac 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-CN.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-CN.ts
-@@ -2761,6 +2761,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2768,6 +2768,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': '插入并发送',
    'chat.dictation.retry': '重试转写',
    'chat.dictation.discard': '放弃录音',
@@ -924,10 +916,10 @@ index 8dc7e3967..7c54d7cca 100644
    'chat.snippetAutocomplete.empty': '未找到代码片段',
    'chat.snippetAutocomplete.footer': '↑↓ 导航 • Enter 选择 • Esc 关闭',
 diff --git a/packages/ui/src/lib/i18n/messages/zh-TW.ts b/packages/ui/src/lib/i18n/messages/zh-TW.ts
-index db6a2c452..a0bcdcd96 100644
+index 93ab155..6779582 100644
 --- a/packages/ui/src/lib/i18n/messages/zh-TW.ts
 +++ b/packages/ui/src/lib/i18n/messages/zh-TW.ts
-@@ -2772,6 +2772,9 @@ export const dict: Record<I18nKey, string> = {
+@@ -2779,6 +2779,9 @@ export const dict: Record<I18nKey, string> = {
    'chat.dictation.insertAndSend': '插入並傳送',
    'chat.dictation.retry': '重試轉寫',
    'chat.dictation.discard': '放棄錄音',
