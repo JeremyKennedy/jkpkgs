@@ -1,0 +1,232 @@
+diff --git a/packages/ui/src/components/chat/uiBlocks/DOCUMENTATION.md b/packages/ui/src/components/chat/uiBlocks/DOCUMENTATION.md
+index 0885be35c..a9175abbe 100644
+--- a/packages/ui/src/components/chat/uiBlocks/DOCUMENTATION.md
++++ b/packages/ui/src/components/chat/uiBlocks/DOCUMENTATION.md
+@@ -19,7 +19,7 @@ An assistant reply can carry fenced `openui-lang` blocks. This module owns the c
+ - The renderer also runs outside the app, in a page shared with other people (`../../../share-document/DOCUMENTATION.md`), built with the app's stores, runtime and Markdown renderer swapped for small stand-ins. A new import in its subtree lands in every shared page and may need a stand-in there.
+ - Finished trees pass the runtime schemas even when the parser accepts them: object-literal elements, partial nodes and chart series with a different value count from their labels remain invalid.
+ - An answer is claimed synchronously before React state updates, because an extension frame can submit twice within one render. Only a failed send releases the claim; an answer arriving through session sync also freezes the mounted block.
+-- A note sits outside a button Row, which moves as one unit. A tab's content container stays mounted even without a selected tab so an inserted Send remains reachable.
++- A note sits outside a button Row, which moves as one unit. A tab's content container stays mounted even without a selected tab so an inserted Send remains reachable. Ctrl+Enter, or Cmd+Enter on a Mac, in a note sends a waiting form through its Send and answers a reply card with the note alone; on a waiting form that has its own Buttons the shortcut does nothing, since a page answers only by a press.
+ - A missing chart point stays missing: lines break there and bars omit it. An isolated point always has a dot because no line reaches it.
+ - Chart focus and pinned labels clear when streamed edits or tab changes shrink their data, so they never reference removed entries. Pointer exit has a short delay so slipping off a line and back does not make its focus blink.
+ - The kit's theme variables reach the root before paint and update with theme changes, so blocks share the page's colours on their first frame.
+@@ -89,13 +89,13 @@ A Callout is a tinted banner only for a warning or an error, with its title in t
+ 
+ ### Why a waiting form always offers a note
+ 
+-A form an agent waits on (`openchamber_render` with `ui` and `awaitAnswer`) shows "Add a note" whether or not the agent asked for one. Users pick an option that is close but not exact and need to add conditions to it ("the minimal fix, with a regression test"); the question tool only takes an option or free text instead of it. Agents do not reliably add such a field themselves, so the form does. The note sits before the form's last run of buttons (`noteSlot`), so it is written before one of them is pressed, and reaches the agent as `data.note` and as the last line of the summary.
++A form an agent waits on (`openchamber_render` with `ui` and `awaitAnswer`) shows "Add a note" whether or not the agent asked for one. Users pick an option that is close but not exact and need to add conditions to it ("the minimal fix, with a regression test"); the question tool only takes an option or free text instead of it. Agents do not reliably add such a field themselves, so the form does. The note sits before the form's last run of buttons (`noteSlot`), so it is written before one of them is pressed, and reaches the agent as `data.note` and as the last line of the summary. Ctrl+Enter (Cmd+Enter on a Mac) in the note sends it, the same as pressing Send, so a note can be written and sent without leaving the field.
+ 
+ For the same reason a waiting form with no Button gets a "Send" button after the note. Only a press answers a page, and an agent that wrote two Choices and no Button left the user with a form that could not be sent while the agent waited on it.
+ 
+ A reply's block with fields and no Button gets the same "Send": with no Button it has no decision, so nothing would ever send its fields, and the user was left picking options that went nowhere. An empty answer would start an agent turn with nothing in it and freeze the block, so the button needs a value. It leaves after the send because a block read back after a reload would otherwise show a dead control beside Sent. The failure line needs something to retry: with the fields cleared, "Not sent. Try again." would point at a disabled button.
+ 
+-In a reply each decision card takes its own note. Its toggle is an icon at the end of the card's buttons, so a card is no taller until the user wants a note; the note opens above the buttons, and "Answer with the note only" takes the icon's place at once, disabled until the note has text, so the row does not shift while typing. A note alone answers the card: the user can say "not like this, ask the author first" without picking an option that does not fit.
++In a reply each decision card takes its own note. Its toggle is an icon at the end of the card's buttons, so a card is no taller until the user wants a note; the note opens above the buttons, and "Answer with the note only" takes the icon's place at once, disabled until the note has text, so the row does not shift while typing. A note alone answers the card: the user can say "not like this, ask the author first" without picking an option that does not fit. Ctrl+Enter in that note answers the card with the note alone, as its button does.
+ 
+ ### Why a waiting form's Choice options carry ratings
+ 
+diff --git a/packages/ui/src/components/chat/uiBlocks/NoteField.tsx b/packages/ui/src/components/chat/uiBlocks/NoteField.tsx
+new file mode 100644
+index 000000000..320992382
+--- /dev/null
++++ b/packages/ui/src/components/chat/uiBlocks/NoteField.tsx
+@@ -0,0 +1,34 @@
++import React from 'react';
++import { Textarea } from '@/components/ui/textarea';
++import { useI18n } from '@/lib/i18n';
++import { isIMECompositionEvent } from '@/lib/ime';
++
++export function NoteField({ value, disabled, rows, autoFocus, onChange, onSubmit }: {
++  value: string;
++  disabled: boolean;
++  rows: number;
++  autoFocus?: boolean;
++  onChange: (value: string) => void;
++  onSubmit: () => void;
++}) {
++  const { t } = useI18n();
++  return (
++    <Textarea
++      className="min-h-10"
++      maxLength={4000}
++      value={value}
++      placeholder={t('chat.uiBlock.note.placeholder')}
++      aria-label={t('chat.uiBlock.note.label')}
++      disabled={disabled}
++      onChange={(event) => onChange(event.target.value)}
++      onKeyDown={(event) => {
++        if (isIMECompositionEvent(event)) return;
++        if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
++        event.preventDefault();
++        onSubmit();
++      }}
++      rows={rows}
++      autoFocus={autoFocus}
++    />
++  );
++}
+diff --git a/packages/ui/src/components/chat/uiBlocks/UiBlock.test.tsx b/packages/ui/src/components/chat/uiBlocks/UiBlock.test.tsx
+index 454085413..caacf4bab 100644
+--- a/packages/ui/src/components/chat/uiBlocks/UiBlock.test.tsx
++++ b/packages/ui/src/components/chat/uiBlocks/UiBlock.test.tsx
+@@ -1,7 +1,6 @@
+ import { afterAll, describe, expect, mock, test } from 'bun:test';
+ import { Window } from 'happy-dom';
+ import React, { act } from 'react';
+-import { createRoot } from 'react-dom/client';
+ 
+ // A block reads the directory itself, so a block's text needs the sync
+ // runtime; these tests are about the block's structure, not where it lives.
+@@ -17,8 +16,11 @@ Object.assign(globalThis, { window: browser, document: browser.document, navigat
+   Element: browser.Element, Node: browser.Node, Text: browser.Text, SVGElement: browser.SVGElement,
+   customElements: browser.customElements, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser, CustomEvent: browser.CustomEvent,
+   ResizeObserver: browser.ResizeObserver, IntersectionObserver: browser.IntersectionObserver,
++  Event: browser.Event, KeyboardEvent: browser.KeyboardEvent,
+   requestAnimationFrame: browser.requestAnimationFrame, cancelAnimationFrame: browser.cancelAnimationFrame });
+ Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
++// react-dom reads whether it runs in a browser when it loads, so it comes after the globals.
++const { createRoot } = await import('react-dom/client');
+ const { UiBlock } = await import('./UiBlock');
+ const { STRAY_QUOTE_ERROR } = await import('./strayQuote');
+ const { onTabStep } = await import('../lib/scroll/timelineScrollIntent');
+@@ -59,6 +61,28 @@ const press = async (label: string) => {
+   if (!button) throw new Error(`Expected a ${label} button, got ${buttons().join(', ')}`);
+   await act(async () => button.click());
+ };
++const noteField = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]');
++const openNote = async () => {
++  const toggle = [...host.querySelectorAll('button')].find((button) => (
++    button.textContent === 'Add a note' || button.getAttribute('aria-label') === 'Add a note'
++  ));
++  if (!toggle) throw new Error(`Expected an Add a note control, got ${buttons().join(', ')}`);
++  await act(async () => toggle.click());
++};
++const typeNote = async (text: string) => {
++  const field = noteField();
++  if (!field) throw new Error('Expected a note field');
++  await act(async () => {
++    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set;
++    setter?.call(field, text);
++    field.dispatchEvent(new Event('input', { bubbles: true }));
++  });
++};
++const noteKey = async (init: KeyboardEventInit) => {
++  const field = noteField();
++  if (!field) throw new Error('Expected a note field');
++  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
++};
+ 
+ test('a waiting form without buttons gets one that sends its fields', async () => {
+   const answers: Answer[] = [];
+@@ -76,6 +100,37 @@ test('a form with its own button gets no second one', async () => {
+   expect(buttons()).not.toContain('Send');
+ });
+ 
++test('Ctrl+Enter sends a waiting form from its note, while Enter alone does not', async () => {
++  const answers: Answer[] = [];
++  await draw('root = Stack([scope])\nscope = Choice("scope", ["API"])', async (answer) => { answers.push(answer); });
++  await openNote();
++  await typeNote('keep it small');
++  await noteKey({ key: 'Enter' });
++  expect(answers).toHaveLength(0);
++  await noteKey({ key: 'Enter', ctrlKey: true });
++  expect(answers).toHaveLength(1);
++  expect(answers[0].data).toEqual({ button: 'Send', values: {}, note: 'keep it small' });
++});
++
++test('Ctrl+Enter in a note does nothing when the form has its own button', async () => {
++  const answers: Answer[] = [];
++  await draw('root = Stack([scope, go])\nscope = Choice("scope", ["API"])\ngo = Button("Go")', async (answer) => { answers.push(answer); });
++  await openNote();
++  await typeNote('only if it stays small');
++  await noteKey({ key: 'Enter', metaKey: true });
++  expect(answers).toHaveLength(0);
++});
++
++test("Ctrl+Enter in a card note answers that card with the note alone", async () => {
++  const answers: { answer: ReplyAnswer; text: string }[] = [];
++  await drawReply('root = Stack([c])\nc = Card("#12 Login", [Button("Fix now", "primary", "#12")])', async (answer, text) => { answers.push({ answer, text }); });
++  await openNote();
++  await typeNote('ask the author first');
++  await noteKey({ key: 'Enter', ctrlKey: true });
++  expect(answers).toHaveLength(1);
++  expect(answers[0].answer.picks).toEqual([{ value: '#12 Login', note: 'ask the author first' }]);
++});
++
+ describe('rated Choice options', () => {
+   const rated = 'root = Stack([Choice("plan", [{label: "Keep", description: "Stays on Friday", score: 8, risk: 2, value: 5}, {label: "Move", score: 5, risk: 1, value: 3}])])';
+   const unrated = 'root = Stack([Choice("plan", ["Keep", "Move"])])';
+diff --git a/packages/ui/src/components/chat/uiBlocks/UiBlock.tsx b/packages/ui/src/components/chat/uiBlocks/UiBlock.tsx
+index 2d3d0f654..5de3e6799 100644
+--- a/packages/ui/src/components/chat/uiBlocks/UiBlock.tsx
++++ b/packages/ui/src/components/chat/uiBlocks/UiBlock.tsx
+@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea';
+ import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
+ import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
+ import { useI18n } from '@/lib/i18n';
++import { NoteField } from './NoteField';
+ import { KIT_SHARED_CSS, kitVariables, seriesColor } from '../lib/visualKit';
+ import { cn } from '@/lib/utils';
+ import { MarkdownContent } from '../MarkdownRenderer';
+@@ -260,12 +261,11 @@ function CardNoteSlot({ decision, card, children }: { decision: string; card: Bl
+   const place = noteSlot(card);
+   if (!place || (form.disabled && !note)) return <>{children}</>;
+   const element = open ? (
+-    <ShortTextarea
++    <NoteField
+       value={note}
+-      placeholder={t('chat.uiBlock.note.placeholder')}
+-      aria-label={t('chat.uiBlock.note.label')}
+       disabled={form.disabled}
+-      onChange={(event) => form.setNote(decision, event.target.value)}
++      onChange={(value) => form.setNote(decision, value)}
++      onSubmit={() => form.answerWithNote(decision)}
+       rows={1}
+       autoFocus={opened}
+     />
+@@ -1488,7 +1488,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions,
+     setValue: (name, value) => setValues((previous) => ({ ...previous, [name]: value })),
+     setNote: (decision, text) => setNotes((previous) => new Map(previous).set(decision, text)),
+     answerWithNote: (decision) => {
+-      if (disabled) return;
++      if (disabled || !notes.get(decision)?.trim()) return;
+       const next = new Map(chosen).set(decision, null);
+       setChosen(next);
+       if (decisions.every((item) => next.has(item))) sendReply(next);
+@@ -1524,16 +1524,19 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions,
+   const shownNote = note || savedFrameNote;
+   const showNote = (host.kind === 'page' || frameName !== null) && Boolean(host.submit || shownNote);
+   const slotPlace = React.useMemo(() => (root && showNote ? noteSlot(root) : null), [root, showNote]);
++  const sendButton = host.kind === 'page' && complete && decisions.length === 0 && (!frameName || (trimmedNote !== '' && !chosen.has(frameName))) && Boolean(host.submit || sent)
++    ? { label: host.answered?.button ?? t('chat.uiBlock.send'), variant: 'primary' }
++    : null;
+   const noteElement = !showNote ? null : noteOpen || savedFrameNote ? (
+-    <ShortTextarea
++    <NoteField
+       value={shownNote}
+-      placeholder={t('chat.uiBlock.note.placeholder')}
+-      aria-label={t('chat.uiBlock.note.label')}
+       disabled={disabled}
+-      onChange={(event) => setNote(event.target.value)}
++      onChange={setNote}
++      onSubmit={() => {
++        if (sendButton) form.press(sendButton.label, undefined);
++      }}
+       rows={2}
+       autoFocus={noteOpened && !sent}
+-      maxLength={4000}
+     />
+   ) : !disabled ? <NoteToggle onOpen={() => {
+     setNoteOpen(true);
+@@ -1541,9 +1544,6 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions,
+   }} /> : null;
+   const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement } : null;
+   const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0;
+-  const sendButton = host.kind === 'page' && complete && decisions.length === 0 && (!frameName || (trimmedNote !== '' && !chosen.has(frameName))) && Boolean(host.submit || sent)
+-    ? { label: host.answered?.button ?? t('chat.uiBlock.send'), variant: 'primary' }
+-    : null;
+   const replyForm = host.kind === 'reply' && complete && decisions.length === 0 && fields.length > 0 && Boolean(host.submit || sent);
+   const hasValue = Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
+   const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} />;

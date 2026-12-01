@@ -104,6 +104,10 @@ let
       # recommended. A page an agent asks on must rate every option, or it goes
       # back to the agent, as the question tool's fold marks them.
       ./patches/choice-ratings.patch
+      # The note field submits on Ctrl/Cmd+Enter: a page note goes through Send,
+      # a reply card answers with the note alone, and a form with its own
+      # Buttons ignores the shortcut.
+      ./patches/note-ctrl-enter-submit.patch
       # The reference picker's search across every repository under a
       # project folder, for Gitea and Forgejo.
       ./patches/gitea-references-across.patch
