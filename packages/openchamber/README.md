@@ -187,3 +187,31 @@ When a patch is retired, its behaviour must still be true of the new base. For
 a patch whose tests live inside it, run them against the applied queue; for one
 that changes what a user sees, exercise it in a throwaway build before the
 deploy that follows the bump.
+
+## When a deployed build breaks the app
+
+On Navi the desktop window does not serve its own UI. The `openchamber-desktop`
+launcher from dotfiles (`home-manager/modules/cli/ai-dev/openchamber.nix`) sets
+`OPENCHAMBER_SKIP_LOCAL_SERVER=1` and
+`OPENCHAMBER_DATA_DIR=~/.local/share/openchamber`, and the window loads its UI
+from `openchamber.service`, which runs the core package's `packages/web/dist`.
+That shapes the recovery:
+
+1. Roll back first, with `dotman deploy rollback navi --list` and then
+   `dotman deploy rollback navi --generation <n>`. That restores the last
+   working service and window together. Fix forward afterwards through a
+   jkpkgs pull request.
+2. Start the window only through `openchamber-desktop` on PATH. A Nix store
+   path's own `bin/openchamber-desktop` skips the wrapper: it starts a second
+   server and reads the desktop shell's default data directory,
+   `~/.config/openchamber`. Projects, chats and saved hosts then look gone
+   although nothing was lost.
+3. Editing files inside the desktop package changes nothing the window shows.
+   The UI comes from the service's core package.
+
+The 2026-12-01 break is the example. The v2.8.2 re-export of
+`dictation-recovery` called `dictationErrorText` in `ComposerDictation.tsx`
+without importing it. Vite builds without type-checking, so the build passed
+and every composer render threw `ReferenceError`. Searching the built
+`dist/assets` for the bare name confirms that kind of break: a correct bundle
+contains no patched helper under its source name.
