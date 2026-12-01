@@ -1,8 +1,8 @@
 diff --git a/packages/electron/DOCUMENTATION.md b/packages/electron/DOCUMENTATION.md
-index bf35fc474..3a5a8f699 100644
+index 3a32bf7..b00095c 100644
 --- a/packages/electron/DOCUMENTATION.md
 +++ b/packages/electron/DOCUMENTATION.md
-@@ -143,6 +143,12 @@ Streaming turns create short-lived objects, and macOS compression keeps the rend
+@@ -184,6 +184,12 @@ V8 keeps a script's source for the life of the process and stores it at two byte
  
  Tray image changes cost CPU in both the main process and WindowServer throughout long-running work. Six eased frames at five changes per second preserve the roughly two-second cycle with fewer native image updates. Linux tray images stay panel-sized because StatusNotifier hosts can drop oversized images; monochrome geometric glyphs follow native menu-bar tinting.
  
@@ -16,10 +16,10 @@ index bf35fc474..3a5a8f699 100644
  
  The countdown and the installer handoff exist only in the desktop app. The embedded server is the place that already sees every client's sessions, terminals, and scheduled work, so it answers whether this process is idle and the desktop process keeps the queue. The queue stays in memory for the current app run and downloaded release. Quit drops the idle queue; when automatic updates are enabled, `performConfirmedQuit()` hands a downloaded update to `quitAndInstall(true, false)` after `prepareForQuit()`, while `electron-updater`'s raw `autoInstallOnAppQuit` stays off.
 diff --git a/packages/electron/README.md b/packages/electron/README.md
-index 43477176d..94898f232 100644
+index 2c01f06..5095430 100644
 --- a/packages/electron/README.md
 +++ b/packages/electron/README.md
-@@ -220,7 +220,7 @@ IPC results if its endpoint changes while the read is pending.
+@@ -250,7 +250,7 @@ IPC results if its endpoint changes while the read is pending.
  | `app-cache.mjs` | Help > Clear Cache: drops the HTTP cache only, keeps site storage (device settings, pinned sessions, login cookies), reloads windows |
  | `session-link-gate.mjs` | Whether the main window's current document listens for session links: it does once it asks for its pending links, or after a fallback delay for a remote page that never asks. Until then links wait in the queue |
  | `pairing-deep-link.mjs` | Validates an `openchamber://connect` pairing link for the confirmation prompt. After the user confirms, the main window's renderer redeems it (`desktop_take_pending_host_actions`) with the same code as Import Link, so relay-only links pair over the E2EE tunnel. `openchamber://host/<id>` for a host with a relay leg goes through the same queue |
@@ -28,7 +28,7 @@ index 43477176d..94898f232 100644
  | `shell-environment.mjs` | Asynchronous login-shell environment discovery and shared one-shot probe |
  | `windows-app-discovery.mjs` | Windows "Open in": which apps are installed, their icons, and launch candidates. Every `where.exe` and PowerShell lookup is awaited, because a synchronous spawn per candidate froze the window for the whole scan |
  | `linux-app-discovery.mjs` | Linux "Open in": installed FreeDesktop entries, their icons, launch candidates and the chain that runs them. The generic "Terminal" id tries `xdg-terminal-exec` first with `--dir=<path>`, the only spelling the reference implementation parses. The binary runs only after its file, or the file a packaged launcher forwards to, shows support for `--dir=`, and `--print-id` runs bounded only where that file lists it, because older versions ignore that flag and `--help` and open a terminal. Explicit apps reach it only after their own entry fails. Every terminal candidate starts in the project directory; entries get it as an argument through `%f`/`%F` or a known working-directory option. A single-instance terminal without either opens in its own directory. A candidate that exits non-zero within 1 second counts as failed and the chain moves on (#6092) |
-@@ -439,15 +439,50 @@ An exit requested during entry remains queued in Electron even after an explicit
+@@ -469,15 +469,50 @@ An exit requested during entry remains queued in Electron even after an explicit
  
  The macOS menu bar item is enabled by default and can be disabled in General settings. The setting applies after restart. While disabled, Desktop skips the native tray controller, tray-specific subscriptions, polling, and quota refresh. Dock badges remain independent: unread activity, session membership, and badge preferences still update the Dock through the shared IPC command. Turning off the Dock badge clears its count without enabling the menu bar item.
  
@@ -82,7 +82,7 @@ index 43477176d..94898f232 100644
  session membership before selection. Mark-all launches with `--mark-all-read`;
  main queues it until the renderer has registered its action listener, and the
  renderer waits for the global list. Unchanged lists are not rewritten. Empty
-@@ -471,8 +506,8 @@ The controller retains its last snapshot so `desktop_set_tray_locale` can rebuil
+@@ -501,8 +536,8 @@ The controller retains its last snapshot so `desktop_set_tray_locale` can rebuil
  labels immediately, even while session activity is idle. That command is
  remote-safe and accepts only a locale the tray has labels for, so a window
  loading its UI from a remote instance moves the tray to its language while
@@ -94,7 +94,7 @@ index 43477176d..94898f232 100644
  instance and quota fallback text again when its dictionary loads; user-provided
  host and session names remain literal.
 diff --git a/packages/electron/dock-menu.mjs b/packages/electron/dock-menu.mjs
-index efe912d70..7bd3058c5 100644
+index efe912d..7bd3058 100644
 --- a/packages/electron/dock-menu.mjs
 +++ b/packages/electron/dock-menu.mjs
 @@ -3,12 +3,21 @@ import { menuLabel } from './menu-locales.mjs';
@@ -150,7 +150,7 @@ index efe912d70..7bd3058c5 100644
      }),
      { type: 'separator' },
 diff --git a/packages/electron/dock-menu.test.mjs b/packages/electron/dock-menu.test.mjs
-index eb625a2ed..5904d53f3 100644
+index eb625a2..5904d53 100644
 --- a/packages/electron/dock-menu.test.mjs
 +++ b/packages/electron/dock-menu.test.mjs
 @@ -67,3 +67,28 @@ test('jump lists omit user-removed arguments before deriving their dedupe key',
@@ -183,7 +183,7 @@ index eb625a2ed..5904d53f3 100644
 +  ]);
 +});
 diff --git a/packages/electron/main.mjs b/packages/electron/main.mjs
-index ebd7d7848..8e31bf195 100644
+index 031456e..eb71582 100644
 --- a/packages/electron/main.mjs
 +++ b/packages/electron/main.mjs
 @@ -23,9 +23,10 @@ import { createContextWindowController } from './context-window-controller.mjs';
@@ -199,16 +199,16 @@ index ebd7d7848..8e31bf195 100644
  import { attachDevWindowTape } from './dev-window-tape.mjs';
  import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
  import { stopEmbeddedServer } from './server-shutdown.mjs';
-@@ -82,7 +83,7 @@ import {
- } from './desktop-hosts-storage.mjs';
+@@ -85,7 +86,7 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
+ import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
  import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
  import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
--import { findReusableHostWindowIndex, normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification } from './notification-host-routing.mjs';
-+import { findReusableHostWindowIndex, normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId, resolveWindowInstanceGroupKey, runtimeKeyForDeepLinkHost, stampForwardedNotification } from './notification-host-routing.mjs';
+-import { findReusableHostWindowIndex, normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
++import { findReusableHostWindowIndex, normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId, resolveWindowInstanceGroupKey, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
+ import { createTrackerItemClicks } from './notification-tracker-item.mjs';
  import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
  import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
- import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame } from './packaged-runtime-config.mjs';
-@@ -1651,12 +1652,14 @@ const computeBootOutcome = ({ envTargetUrl, probe, config, localAvailable }) =>
+@@ -1617,12 +1618,14 @@ const computeBootOutcome = ({ envTargetUrl, probe, config, localAvailable }) =>
    return { target: 'remote', status, hostId: host.id, url: host.apiUrl || host.url, ...availability };
  };
  
@@ -224,7 +224,7 @@ index ebd7d7848..8e31bf195 100644
      return true;
    }
  
-@@ -1801,7 +1804,6 @@ const setTaskbarProgress = (value) => {
+@@ -1767,7 +1770,6 @@ const setTaskbarProgress = (value) => {
  const pendingDeepLinks = [];
  let pendingMarkAllRead = process.platform === 'win32' && process.argv.includes('--mark-all-read');
  let mainWindowTrayActionsReady = false;
@@ -232,7 +232,7 @@ index ebd7d7848..8e31bf195 100644
  const PENDING_SESSION_LINK_FALLBACK_MS = 10_000;
  
  const sessionDeepLinkTarget = (link) => {
-@@ -1809,7 +1811,7 @@ const sessionDeepLinkTarget = (link) => {
+@@ -1775,7 +1777,7 @@ const sessionDeepLinkTarget = (link) => {
    if (readDeepLinkQueryParam(link.raw, 'source') === 'jump-list') target.requireKnownSession = true;
    const messageId = readDeepLinkQueryParam(link.raw, 'message');
    if (messageId) target.messageId = messageId;
@@ -241,7 +241,7 @@ index ebd7d7848..8e31bf195 100644
    if (runtimeKey) target.runtimeKey = runtimeKey;
    return target;
  };
-@@ -2488,14 +2490,16 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {},
+@@ -2454,14 +2456,16 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {},
  
      debounceWindowStatePersist(browserWindow, true);
    });
@@ -260,7 +260,7 @@ index ebd7d7848..8e31bf195 100644
      if (BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) {
        if (process.platform !== 'darwin') {
          if (state.updateInstallPending) {
-@@ -2524,8 +2528,12 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {},
+@@ -2490,8 +2494,12 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {},
  
    browserWindow.webContents.on('did-navigate', (_event, url) => {
      if (!isAppUiNavigationTarget(url)) browserWindow.__ocRuntimeKey = null;
@@ -273,7 +273,7 @@ index ebd7d7848..8e31bf195 100644
    browserWindow.webContents.on('did-start-navigation', (details) => {
      if (browserWindow === state.mainWindow && details.isMainFrame && !details.isSameDocument) {
        mainWindowTrayActionsReady = false;
-@@ -2706,11 +2714,12 @@ const openMainWindow = async () => {
+@@ -2677,11 +2685,12 @@ const openMainWindow = async () => {
  };
  
  const SESSION_ROUTE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -288,15 +288,7 @@ index ebd7d7848..8e31bf195 100644
  };
  
  const sessionRouteFromUrl = (raw) => {
-@@ -2728,6 +2737,7 @@ const withSessionRoute = (windowUrl, route) => {
-     const url = new URL(windowUrl);
-     url.searchParams.set('session', route.sessionId);
-     if (route.messageId) url.searchParams.set('message', route.messageId);
-+    if (route.requireKnownSession) url.searchParams.set('known', '1');
-     return url.toString();
-   } catch {
-     return windowUrl;
-@@ -3656,7 +3666,22 @@ const closeAllDevTunnels = () => {
+@@ -3620,7 +3629,22 @@ const closeAllDevTunnels = () => {
    pending.then((client) => client.closeAll()).catch(() => {});
  };
  
@@ -319,7 +311,7 @@ index ebd7d7848..8e31bf195 100644
  
  const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), log });
  
-@@ -4107,6 +4132,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
+@@ -4081,6 +4105,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
      case 'desktop_set_window_runtime_key': {
        if (browserWindow && !browserWindow.isDestroyed()) {
          browserWindow.__ocRuntimeKey = readTrimmedString(args.runtimeKey);
@@ -327,7 +319,7 @@ index ebd7d7848..8e31bf195 100644
        }
        return null;
      }
-@@ -4139,41 +4165,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
+@@ -4113,41 +4138,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
        return null;
  
      case 'desktop_tray_update':
@@ -371,7 +363,7 @@ index ebd7d7848..8e31bf195 100644
        return null;
  
      case 'desktop_clear_cache':
-@@ -4690,7 +4683,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
+@@ -4666,7 +4658,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
          log.warn('[electron] open-host-session: no host for runtime key', { runtimeKey });
          return { opened: false };
        }
@@ -380,7 +372,7 @@ index ebd7d7848..8e31bf195 100644
        return { opened: true };
      }
  
-@@ -5367,6 +5360,7 @@ const setupTray = () => {
+@@ -5250,6 +5242,7 @@ const setupTray = () => {
        state.trayFocusListener = (_event, browserWindow) => {
          if (browserWindow && !browserWindow.isDestroyed()) {
            state.lastFocusedWindowId = browserWindow.id;
@@ -388,7 +380,7 @@ index ebd7d7848..8e31bf195 100644
          }
        };
        app.on('browser-window-focus', state.trayFocusListener);
-@@ -5390,22 +5384,30 @@ const revealMainWindow = async () => {
+@@ -5273,22 +5266,30 @@ const revealMainWindow = async () => {
    return target;
  };
  
@@ -429,7 +421,7 @@ index ebd7d7848..8e31bf195 100644
  
    if (action.type === 'menu-opened') {
      const target = state.mainWindow;
-@@ -5460,16 +5462,14 @@ const dispatchTrayAction = async (action) => {
+@@ -5343,16 +5344,14 @@ const dispatchTrayAction = async (action) => {
    if (action.type === 'focus-session') {
      const surface = resolveTraySurface();
      if (surface && surface.__ocMiniChat === true && action.sessionId) {
@@ -453,7 +445,7 @@ index ebd7d7848..8e31bf195 100644
    }
  
 diff --git a/packages/electron/notification-host-routing.mjs b/packages/electron/notification-host-routing.mjs
-index 235941eca..4fa2049f0 100644
+index d69951b..fe1d4f2 100644
 --- a/packages/electron/notification-host-routing.mjs
 +++ b/packages/electron/notification-host-routing.mjs
 @@ -42,6 +42,17 @@ export const resolveHostEntryForRuntimeKey = (rawKey, { hosts, localUrl, localCl
@@ -474,16 +466,24 @@ index 235941eca..4fa2049f0 100644
  export const findReusableHostWindowIndex = (windows, hostId, { hosts, localUrl, localClientToken }) => {
    let tagMatch = -1;
    for (let index = 0; index < windows.length; index += 1) {
+@@ -125,6 +136,7 @@ export const withWindowRoute = (windowUrl, route) => {
+     }
+     url.searchParams.set('session', route.sessionId);
+     if (route.messageId) url.searchParams.set('message', route.messageId);
++    if (route.requireKnownSession) url.searchParams.set('known', '1');
+     return url.toString();
+   } catch {
+     return windowUrl;
 diff --git a/packages/electron/notification-host-routing.test.mjs b/packages/electron/notification-host-routing.test.mjs
-index 265aff2e2..3d6cad79a 100644
+index 43e82d1..d2ddb27 100644
 --- a/packages/electron/notification-host-routing.test.mjs
 +++ b/packages/electron/notification-host-routing.test.mjs
 @@ -1,7 +1,7 @@
  import assert from 'node:assert/strict';
  import test from 'node:test';
  
--import { findReusableHostWindowIndex, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification } from './notification-host-routing.mjs';
-+import { findReusableHostWindowIndex, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, resolveWindowInstanceGroupKey, runtimeKeyForDeepLinkHost, stampForwardedNotification } from './notification-host-routing.mjs';
+-import { findReusableHostWindowIndex, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
++import { findReusableHostWindowIndex, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, resolveWindowInstanceGroupKey, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
  
  test('local runtime key resolves to a local host entry', () => {
    assert.deepEqual(resolveHostEntryForRuntimeKey('local', {
@@ -511,7 +511,7 @@ index 265aff2e2..3d6cad79a 100644
    hosts: [
      { id: 'host-a', url: 'https://a.example.com' },
 diff --git a/packages/electron/remote-page-policy.mjs b/packages/electron/remote-page-policy.mjs
-index 3796e88a9..31c293124 100644
+index 3796e88..31c2931 100644
 --- a/packages/electron/remote-page-policy.mjs
 +++ b/packages/electron/remote-page-policy.mjs
 @@ -39,6 +39,7 @@ export const COMMANDS_SAFE_FOR_REMOTE = new Set([
@@ -523,7 +523,7 @@ index 3796e88a9..31c293124 100644
    'desktop_clear_session_notifications',
  ]);
 diff --git a/packages/electron/remote-page-policy.test.mjs b/packages/electron/remote-page-policy.test.mjs
-index 6723e719f..6216e7e85 100644
+index 6723e71..6216e7e 100644
 --- a/packages/electron/remote-page-policy.test.mjs
 +++ b/packages/electron/remote-page-policy.test.mjs
 @@ -48,7 +48,8 @@ describe('redactHostsConfigForRemote', () => {
@@ -537,7 +537,7 @@ index 6723e719f..6216e7e85 100644
      expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_set_locale')).toBe(false);
      expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_queue_idle_update')).toBe(false);
 diff --git a/packages/electron/tray-menu.mjs b/packages/electron/tray-menu.mjs
-index 4f74cdd32..997b824dc 100644
+index 4f74cdd..997b824 100644
 --- a/packages/electron/tray-menu.mjs
 +++ b/packages/electron/tray-menu.mjs
 @@ -45,12 +45,18 @@ const approvalLabel = (approval, locale) => {
@@ -647,7 +647,7 @@ index 4f74cdd32..997b824dc 100644
      g: groups.map((g) => `${g.provider}|${g.account ?? ''}|${g.status}|${(Array.isArray(g.rows) ? g.rows : []).map((r) => `${r.label}|${r.value}`).join(',')}`),
    });
 diff --git a/packages/electron/tray-menu.test.mjs b/packages/electron/tray-menu.test.mjs
-index d5a98d17f..293a6bb0f 100644
+index d5a98d1..293a6bb 100644
 --- a/packages/electron/tray-menu.test.mjs
 +++ b/packages/electron/tray-menu.test.mjs
 @@ -102,3 +102,64 @@ describe('tray usage submenu', () => {
@@ -717,7 +717,7 @@ index d5a98d17f..293a6bb0f 100644
 +});
 diff --git a/packages/electron/tray-owner.mjs b/packages/electron/tray-owner.mjs
 new file mode 100644
-index 000000000..237b50ea7
+index 0000000..237b50e
 --- /dev/null
 +++ b/packages/electron/tray-owner.mjs
 @@ -0,0 +1,146 @@
@@ -869,7 +869,7 @@ index 000000000..237b50ea7
 +};
 diff --git a/packages/electron/tray-owner.test.mjs b/packages/electron/tray-owner.test.mjs
 new file mode 100644
-index 000000000..5889e22a5
+index 0000000..5889e22
 --- /dev/null
 +++ b/packages/electron/tray-owner.test.mjs
 @@ -0,0 +1,177 @@
@@ -1052,7 +1052,7 @@ index 000000000..5889e22a5
 +});
 diff --git a/packages/electron/tray-routing.mjs b/packages/electron/tray-routing.mjs
 new file mode 100644
-index 000000000..b36c0b384
+index 0000000..b36c0b3
 --- /dev/null
 +++ b/packages/electron/tray-routing.mjs
 @@ -0,0 +1,107 @@
@@ -1164,7 +1164,7 @@ index 000000000..b36c0b384
 +  };
 +};
 diff --git a/packages/electron/tray.test.mjs b/packages/electron/tray.test.mjs
-index abee11c10..36594c3e5 100644
+index abee11c..36594c3 100644
 --- a/packages/electron/tray.test.mjs
 +++ b/packages/electron/tray.test.mjs
 @@ -1,4 +1,4 @@
@@ -1279,10 +1279,10 @@ index abee11c10..36594c3e5 100644
 +  });
 +});
 diff --git a/packages/ui/src/App.tsx b/packages/ui/src/App.tsx
-index c3cb21be2..be04a655b 100644
+index 1a00522..3159a62 100644
 --- a/packages/ui/src/App.tsx
 +++ b/packages/ui/src/App.tsx
-@@ -513,7 +513,7 @@ function App({ apis }: AppProps) {
+@@ -515,7 +515,7 @@ function App({ apis }: AppProps) {
          ? detail.directory.trim()
          : null;
        const messageId = typeof detail?.messageId === 'string' ? detail.messageId.trim() || null : null;
@@ -1291,7 +1291,7 @@ index c3cb21be2..be04a655b 100644
        // A session event carries the owning directory; a link carries none and
        // lets the opener resolve it from the global session list.
        void openSession(sessionId, { directory, messageId, requireKnownSession: detail?.requireKnownSession === true });
-@@ -525,7 +525,7 @@ function App({ apis }: AppProps) {
+@@ -527,7 +527,7 @@ function App({ apis }: AppProps) {
      // cleanup must not drop links already taken (Strict Mode re-runs this).
      void takePendingDesktopSessionLinks().then((links) => {
        for (const link of links) {
@@ -1301,7 +1301,7 @@ index c3cb21be2..be04a655b 100644
          else void openSessionLink(link.sessionId, link.messageId);
        }
 diff --git a/packages/ui/src/apps/ElectronMiniChatApp.tsx b/packages/ui/src/apps/ElectronMiniChatApp.tsx
-index 779837cd0..6e964801c 100644
+index 779837c..6e96480 100644
 --- a/packages/ui/src/apps/ElectronMiniChatApp.tsx
 +++ b/packages/ui/src/apps/ElectronMiniChatApp.tsx
 @@ -54,6 +54,7 @@ const openSessionDetailSchema = z.object({
@@ -1329,10 +1329,10 @@ index 779837cd0..6e964801c 100644
      };
      window.addEventListener('openchamber:open-session', onOpenSession);
 diff --git a/packages/ui/src/components/sections/DOCUMENTATION.md b/packages/ui/src/components/sections/DOCUMENTATION.md
-index 728c3d9fb..3c0529dde 100644
+index 5ebd887..88a00b1 100644
 --- a/packages/ui/src/components/sections/DOCUMENTATION.md
 +++ b/packages/ui/src/components/sections/DOCUMENTATION.md
-@@ -984,6 +984,7 @@ the browser, and a second meaning there confuses both.
+@@ -1004,6 +1004,7 @@ the browser, and a second meaning there confuses both.
  - Re-importing pairing updates the matching server record. Renaming preserves relay credentials and learned addresses; relay-only transport changes require fresh pairing.
  - Pairing auto-close requires successful reads that first see the session and later see it disappear. Failure retains the list; only a matching redeemed client produces a success notification.
  - Device labels name this server's device-list entry; exported connection labels name the issuing server. Dense pairing payloads use high-resolution QR output with low error correction.
@@ -1341,7 +1341,7 @@ index 728c3d9fb..3c0529dde 100644
  - Only reconnecting SSH status runs the stuck-state clock. Saved-host probes run per list identity, hidden pages pause polling and relay-conflict failures retain the last state.
  - A running tunnel's port belongs to its identity, so changing the configured port requires a different tunnel even if its mode is unchanged.
 diff --git a/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.test.tsx b/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.test.tsx
-index 5ef8fa377..eb080da0d 100644
+index 5ef8fa3..eb080da 100644
 --- a/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.test.tsx
 +++ b/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.test.tsx
 @@ -3,6 +3,7 @@ import React, { act } from 'react';
@@ -1431,7 +1431,7 @@ index 5ef8fa377..eb080da0d 100644
 +  }
 +});
 diff --git a/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx b/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx
-index e0d16cfb7..e6783294d 100644
+index 8d9c6d0..d3030ee 100644
 --- a/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx
 +++ b/packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx
 @@ -1019,11 +1019,11 @@ export const RemoteInstancesPage: React.FC = () => {
@@ -1449,10 +1449,10 @@ index e0d16cfb7..e6783294d 100644
          await desktopHostsSet({
            hosts: config.hosts,
 diff --git a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-index 3387096fb..e0c208857 100644
+index cc87209..2a04491 100644
 --- a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-@@ -2053,3 +2053,20 @@ group order reads those ranks too.
+@@ -2064,3 +2064,20 @@ group order reads those ranks too.
  ### Why In work has its own page size and not the project batch
  
  In work lists the works the user is on now, ranked by what needs them, so it keeps its own shorter page whatever a project shows; reusing `sessionBatchSize` would tie the two together for someone who wants long project lists and a short In work block. The default and range live in `lib/sidebarSections.ts` beside the project batch's (`DEFAULT_WORK_PAGE_SIZE`, `WORK_PAGE_SIZE_MIN`, `WORK_PAGE_SIZE_MAX`, `clampWorkPageSize`), apart from both the store and the row model: the row model reads no store, and the Settings row's reset must not read the store's current value as its default. The page size is stored per surface, so a phone can keep a shorter page than a computer.
@@ -1474,10 +1474,10 @@ index 3387096fb..e0c208857 100644
 +
 +The tray rebuilds the tree only when one of its inputs changes (global active and archived sessions, projects, worktrees, spaces, OpenCode's projects, the read-only session associations, the directory stores' sessions): the 5 s poll and flushes for status or quota changes reuse it.
 diff --git a/packages/ui/src/components/session/sidebar/list/sessionCollection.ts b/packages/ui/src/components/session/sidebar/list/sessionCollection.ts
-index 31cf3546e..2aa71da63 100644
+index 6b46c77..837d4c8 100644
 --- a/packages/ui/src/components/session/sidebar/list/sessionCollection.ts
 +++ b/packages/ui/src/components/session/sidebar/list/sessionCollection.ts
-@@ -9,16 +9,20 @@ import {
+@@ -10,16 +10,20 @@ import {
  import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
  import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
  import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -1505,7 +1505,7 @@ index 31cf3546e..2aa71da63 100644
  import { haveSameSidebarHierarchy, haveSameSidebarStructure } from './sidebarStructureKey';
  import { useSidebarReadsActivityTime } from './useSidebarReadsActivityTime';
  import type { SessionNode } from '../types';
-@@ -32,76 +36,7 @@ type ProjectSidebarActiveSessionsArgs = {
+@@ -33,76 +37,7 @@ type ProjectSidebarActiveSessionsArgs = {
    nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>;
  };
  
@@ -1583,7 +1583,7 @@ index 31cf3546e..2aa71da63 100644
  
  export const projectSidebarActiveSessions = ({
    globalActiveSessions,
-@@ -112,7 +47,7 @@ export const projectSidebarActiveSessions = ({
+@@ -113,7 +48,7 @@ export const projectSidebarActiveSessions = ({
  }: ProjectSidebarActiveSessionsArgs): Session[] => {
    const sessions = [...globalActiveSessions];
    const knownIds = new Set(globalActiveSessions.map((session) => session.id));
@@ -1592,7 +1592,7 @@ index 31cf3546e..2aa71da63 100644
  
    for (const session of liveSessions) {
      if (knownIds.has(session.id)) continue;
-@@ -132,20 +67,6 @@ export const projectSidebarCollection = (args: ProjectSidebarActiveSessionsArgs)
+@@ -133,20 +68,6 @@ export const projectSidebarCollection = (args: ProjectSidebarActiveSessionsArgs)
    return projectSidebarActiveSessions(args);
  };
  
@@ -1613,7 +1613,7 @@ index 31cf3546e..2aa71da63 100644
  export const getDescendantIds = (
    childrenMap: ReadonlyMap<string, readonly Session[]>,
    sessionId: string,
-@@ -192,48 +113,10 @@ type SidebarSessionProjectionArgs = ProjectSidebarActiveSessionsArgs & {
+@@ -193,48 +114,10 @@ type SidebarSessionProjectionArgs = ProjectSidebarActiveSessionsArgs & {
    sessionOrderRanks: ReadonlyMap<string, number>;
  };
  
@@ -1663,7 +1663,7 @@ index 31cf3546e..2aa71da63 100644
    pinnedSessionIds: Set<string>,
    sessionOrderRanks: ReadonlyMap<string, number>,
  ) => {
-@@ -244,9 +127,8 @@ const orderSidebarSessionStructure = (
+@@ -245,9 +128,8 @@ const orderSidebarSessionStructure = (
      structure.hierarchy,
    );
    const childrenMap = new Map<string, Session[]>();
@@ -1674,7 +1674,7 @@ index 31cf3546e..2aa71da63 100644
      if (!parentID) continue;
      const siblings = childrenMap.get(parentID) ?? [];
      siblings.push(session);
-@@ -268,7 +150,7 @@ export const buildSidebarSessionProjection = ({
+@@ -269,7 +151,7 @@ export const buildSidebarSessionProjection = ({
    sessionOrderRanks,
    nestedSessionOwners,
  }: SidebarSessionProjectionArgs) => {
@@ -1683,10 +1683,10 @@ index 31cf3546e..2aa71da63 100644
      globalActiveSessions,
      liveSessions,
      knownDirectories,
-@@ -327,12 +209,10 @@ export const useSessionProjectCollection = ({
-   const globalActiveSessions = useStructurallyStableSessions(useGlobalSessionsStore((state) => state.activeSessions), readsActivityTime);
+@@ -330,12 +212,10 @@ export const useSessionProjectCollection = ({
    const globalStructure = useStableHierarchy(useGlobalSessionsStore((state) => state.structure));
-   const rawArchivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
+   const storedArchivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
+   const rawArchivedSessions = useWithoutPendingRemovals(storedArchivedSessions);
 -  const archivedSessions = React.useMemo(() => {
 -    const known = new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory));
 -    return rawArchivedSessions.filter((session) => (
@@ -1700,16 +1700,16 @@ index 31cf3546e..2aa71da63 100644
    const hasAuthoritativeGlobalSessions = useGlobalSessionsStore((state) => state.status === 'ready');
    const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
    const sessionOrderRanks = useSessionOrderingStore(React.useCallback(
-@@ -344,7 +224,7 @@ export const useSessionProjectCollection = ({
-     [globalActiveSessions, rawArchivedSessions],
+@@ -348,7 +228,7 @@ export const useSessionProjectCollection = ({
    );
-   const liveGapSessions = useLiveSessionsExcluding(globalSessionIds);
+   const storedLiveGapSessions = useLiveSessionsExcluding(globalSessionIds);
+   const liveGapSessions = useWithoutPendingRemovals(storedLiveGapSessions);
 -  const structure = React.useMemo(() => buildSidebarSessionStructure({
 +  const structure = React.useMemo(() => buildSidebarSessionTree({
      globalActiveSessions,
      globalStructure,
      liveSessions: liveGapSessions,
-@@ -381,14 +261,10 @@ export const useSessionProjectCollection = ({
+@@ -385,14 +265,10 @@ export const useSessionProjectCollection = ({
      }
      return children;
    }, [archivedSessions, ordering.childrenMap]);
@@ -1730,7 +1730,7 @@ index 31cf3546e..2aa71da63 100644
      [structure.projectSessions],
 diff --git a/packages/ui/src/components/session/sidebar/list/sidebarSessionTree.test.ts b/packages/ui/src/components/session/sidebar/list/sidebarSessionTree.test.ts
 new file mode 100644
-index 000000000..4f5df6959
+index 0000000..4f5df69
 --- /dev/null
 +++ b/packages/ui/src/components/session/sidebar/list/sidebarSessionTree.test.ts
 @@ -0,0 +1,76 @@
@@ -1812,7 +1812,7 @@ index 000000000..4f5df6959
 +});
 diff --git a/packages/ui/src/components/session/sidebar/list/sidebarSessionTree.ts b/packages/ui/src/components/session/sidebar/list/sidebarSessionTree.ts
 new file mode 100644
-index 000000000..b11f1d0c1
+index 0000000..b11f1d0
 --- /dev/null
 +++ b/packages/ui/src/components/session/sidebar/list/sidebarSessionTree.ts
 @@ -0,0 +1,242 @@
@@ -2059,7 +2059,7 @@ index 000000000..b11f1d0c1
 +  return { rootIds, rootOf };
 +};
 diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
-index 1294d561c..9635c9dea 100644
+index fa68df2..4a8f3c4 100644
 --- a/packages/ui/src/hooks/DOCUMENTATION.md
 +++ b/packages/ui/src/hooks/DOCUMENTATION.md
 @@ -138,6 +138,8 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
@@ -2069,10 +2069,10 @@ index 1294d561c..9635c9dea 100644
 +- A window's tray hook publishes an empty snapshot when it unmounts (a closed or reloaded window), and re-resolves its instance name when the window switches hosts in place, so the tray lists no rows from the instance the window left and names the one it now shows.
 +- Tray approvals take a directory's own permission and form maps whenever its store lists them, and also the cross-directory blocking-request index until that store has completed a bootstrap. The index only adds and never learns of a missed reply, so a loaded store alone says which permissions and forms are pending. Waiting pages live only in the index.
  - Tray status comes from the status map, not the session list: a session can have a live status before it appears in a list, and several stores can list it. A session is active when either the synced child stores or the cross-project map says so.
+ - The push visibility beacon renews "visible" every 20 s, inside the server's 30 s TTL, and its timer runs only while the page or app is visible: a hidden client sends nothing, so a backgrounded phone is not woken for it. In a browser each renewal checks visibility again, because focus can leave without an event the hook listens to.
  - Push visibility on the native app follows `App.appStateChange`. Web visibility signals are unreliable in a WKWebView, where `hasFocus()` can report false while the app is active, which leaked push notifications.
- - iOS grants `navigator.wakeLock` only inside a tap, so the native app uses its own idle-timer plugin. Android drops the wake lock when the app leaves the screen, so it is requested again on visibility.
 diff --git a/packages/ui/src/hooks/useRouter.test.tsx b/packages/ui/src/hooks/useRouter.test.tsx
-index ede9997e1..586ba3900 100644
+index ede9997..586ba39 100644
 --- a/packages/ui/src/hooks/useRouter.test.tsx
 +++ b/packages/ui/src/hooks/useRouter.test.tsx
 @@ -224,6 +224,12 @@ test('Back from Settings to a chat link closes Settings', async () => {
@@ -2089,7 +2089,7 @@ index ede9997e1..586ba3900 100644
    let view: unknown;
    window.addEventListener('openchamber:navigate', (event) => { view = (event as CustomEvent).detail; });
 diff --git a/packages/ui/src/hooks/useRouter.ts b/packages/ui/src/hooks/useRouter.ts
-index 4bccac479..4af5e7140 100644
+index 9aeab13..c9cce7c 100644
 --- a/packages/ui/src/hooks/useRouter.ts
 +++ b/packages/ui/src/hooks/useRouter.ts
 @@ -3,7 +3,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -2098,10 +2098,10 @@ index 4bccac479..4af5e7140 100644
  import { pushRouteEntry } from '@/lib/router/backGuard';
 -import { isSessionOpenRedirect, openSessionLink } from '@/lib/router/openSessionFromRoute';
 +import { isSessionOpenRedirect, openSession } from '@/lib/router/openSessionFromRoute';
- import { listenForNotificationNavigation } from '@/lib/router/notificationNavigation';
+ import { listenForNotificationNavigation, type BrowserHandoff } from '@/lib/router/notificationNavigation';
  import type { RouteState, AppRouteState } from '@/lib/router';
  import { resolveSettingsSlug } from '@/lib/settings/metadata';
-@@ -36,7 +36,7 @@ export function useRouter(): void {
+@@ -37,7 +37,7 @@ export function useRouter(): void {
        }
  
        if (route.sessionId) {
@@ -2109,9 +2109,9 @@ index 4bccac479..4af5e7140 100644
 +        await openSession(route.sessionId, { messageId: route.messageId, requireKnownSession: route.requireKnownSession });
        }
  
-       if (route.settingsPath) {
+       if (route.trackerItem) {
 diff --git a/packages/ui/src/hooks/useTraySync.test.tsx b/packages/ui/src/hooks/useTraySync.test.tsx
-index e04791841..a81a051ea 100644
+index ab3dbc0..1d9dea5 100644
 --- a/packages/ui/src/hooks/useTraySync.test.tsx
 +++ b/packages/ui/src/hooks/useTraySync.test.tsx
 @@ -13,10 +13,20 @@ import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
@@ -2136,7 +2136,7 @@ index e04791841..a81a051ea 100644
  import { useUIStore } from '@/stores/useUIStore';
  import { useQuotaStore } from '@/stores/useQuotaStore';
  import type { ProviderResult } from '@/types/quota';
-@@ -124,11 +134,10 @@ describe('Dock badge with the macOS menu bar disabled', () => {
+@@ -127,11 +137,10 @@ describe('Dock badge with the macOS menu bar disabled', () => {
    });
  
    test('counts a chat while the Chats section is shown', async () => {
@@ -2150,7 +2150,7 @@ index e04791841..a81a051ea 100644
          metadata: { openchamber: { pinned: { at: 1 }, work: { state: 'open' } } },
        }],
      });
-@@ -376,10 +385,11 @@ describe('Dock badge with the macOS menu bar disabled', () => {
+@@ -379,10 +388,11 @@ describe('Dock badge with the macOS menu bar disabled', () => {
      view('root');
      await act(async () => root.unmount());
      await flush();
@@ -2164,7 +2164,7 @@ index e04791841..a81a051ea 100644
    });
  
    test('counts all unread chats at startup, beyond the tray menu limit', async () => {
-@@ -430,8 +440,11 @@ describe('tray approvals carry whether a permission can be remembered', () => {
+@@ -443,8 +453,11 @@ describe('tray approvals carry whether a permission can be remembered', () => {
    let dom: Window;
    let root: Root;
    const snapshots: Array<{ approvals?: Array<{ id: string; canSave: boolean }>; instanceName?: string }> = [];
@@ -2177,7 +2177,7 @@ index e04791841..a81a051ea 100644
      return null;
    };
    const listen = async () => () => {};
-@@ -496,6 +509,27 @@ describe('tray approvals carry whether a permission can be remembered', () => {
+@@ -509,6 +522,27 @@ describe('tray approvals carry whether a permission can be remembered', () => {
      }
    });
  
@@ -2205,7 +2205,7 @@ index e04791841..a81a051ea 100644
    test('a seeded ask does too, so an unopened directory does not lose the option', async () => {
      await act(async () => root.render(<Harness />));
      await readHostBlockingRequestsSnapshot(async () => ({
-@@ -515,6 +549,48 @@ describe('tray approvals carry whether a permission can be remembered', () => {
+@@ -528,6 +562,48 @@ describe('tray approvals carry whether a permission can be remembered', () => {
      expect(canSaveById()).toEqual({ 'seed-save': true, 'seed-once': false });
    });
  
@@ -2254,7 +2254,7 @@ index e04791841..a81a051ea 100644
    test('a complete host snapshot removes an answered page from tray approvals', async () => {
      await act(async () => root.render(<Harness />));
      applyWaitingPageEvent({
-@@ -669,6 +745,10 @@ describe('Tray sessions follow the configured projects', () => {
+@@ -682,6 +758,10 @@ describe('Tray sessions follow the configured projects', () => {
    });
  
    test('keeps a managed chat and an isolated space session', async () => {
@@ -2265,7 +2265,7 @@ index e04791841..a81a051ea 100644
      useGlobalSessionsStore.setState({
        activeSessions: [
          session('chat', undefined, '/home/.config/openchamber/chats/2026-10-26/session-1', CHAT_DRAFT_PROJECT_ID),
-@@ -683,6 +763,10 @@ describe('Tray sessions follow the configured projects', () => {
+@@ -696,6 +776,10 @@ describe('Tray sessions follow the configured projects', () => {
      useSessionDisplayStore.setState({ showChatsSection: false });
      await flush();
      expect(lastSnapshot()?.sessions?.map((entry) => entry.id).sort()).toEqual(['chat', 'space']);
@@ -2276,7 +2276,7 @@ index e04791841..a81a051ea 100644
    });
  
    test('keeps a session inside a configured project worktree', async () => {
-@@ -746,3 +830,125 @@ describe('Tray sessions follow the configured projects', () => {
+@@ -759,3 +843,125 @@ describe('Tray sessions follow the configured projects', () => {
      expect(lastSnapshot()?.approvals?.map((entry) => entry.id)).toEqual([]);
    });
  });
@@ -2403,7 +2403,7 @@ index e04791841..a81a051ea 100644
 +  });
 +});
 diff --git a/packages/ui/src/hooks/useTraySync.ts b/packages/ui/src/hooks/useTraySync.ts
-index 51121c770..1fb2040c4 100644
+index 6ee05b0..e7a1503 100644
 --- a/packages/ui/src/hooks/useTraySync.ts
 +++ b/packages/ui/src/hooks/useTraySync.ts
 @@ -2,9 +2,9 @@ import React from 'react';
@@ -2462,26 +2462,50 @@ index 51121c770..1fb2040c4 100644
  const compareSessionOrder = (left: Session, right: Session): number => (
    compareSessionsByLifecycleOrder(
      left,
-@@ -221,6 +235,7 @@ type LiveData = {
+@@ -133,23 +147,6 @@ const compareSessionOrder = (left: Session, right: Session): number => (
+   )
+ );
+ 
+-const firstInOrder = <T,>(items: readonly T[], limit: number, compare: (left: T, right: T) => number): T[] => {
+-  const first: T[] = [];
+-  for (const item of items) {
+-    if (first.length === limit && compare(item, first[limit - 1]) >= 0) continue;
+-    let low = 0;
+-    let high = first.length;
+-    while (low < high) {
+-      const middle = (low + high) >> 1;
+-      if (compare(item, first[middle]) < 0) high = middle;
+-      else low = middle + 1;
+-    }
+-    first.splice(low, 0, item);
+-    if (first.length > limit) first.pop();
+-  }
+-  return first;
+-};
+-
+ const basenameOf = (p: string): string => {
+   const norm = p.replace(/\\/g, '/').replace(/\/+$/, '');
+   const idx = norm.lastIndexOf('/');
+@@ -238,6 +235,7 @@ type LiveData = {
    branchByDirectory: Map<string, string>;
    approvals: TrayApproval[];
-   titleById: Map<string, string>;
+   sessionLists: Session[][];
 +  authoritativeDirectories: Set<string>;
  };
  
  const collectLiveData = (): LiveData => {
-@@ -228,16 +243,18 @@ const collectLiveData = (): LiveData => {
+@@ -245,16 +243,18 @@ const collectLiveData = (): LiveData => {
    const branchByDirectory = new Map<string, string>();
    const approvals: TrayApproval[] = [];
-   const titleById = new Map<string, string>();
+   const sessionLists: Session[][] = [];
 +  const authoritativeDirectories = new Set<string>();
  
    let stores;
    try {
      stores = getSyncChildStores();
    } catch {
--    return { statusById, branchByDirectory, approvals, titleById };
-+    return { statusById, branchByDirectory, approvals, titleById, authoritativeDirectories };
+-    return { statusById, branchByDirectory, approvals, sessionLists };
++    return { statusById, branchByDirectory, approvals, sessionLists, authoritativeDirectories };
    }
  
    for (const [directory, store] of stores.children.entries()) {
@@ -2489,13 +2513,13 @@ index 51121c770..1fb2040c4 100644
 +    if (state.status === 'complete') authoritativeDirectories.add(normalizeProjectPath(directory) ?? directory);
      if (state.vcs?.branch) branchByDirectory.set(normalizeProjectPath(directory) ?? directory, state.vcs.branch);
  
-     for (const session of state.session) {
-@@ -268,22 +285,55 @@ const collectLiveData = (): LiveData => {
+     sessionLists.push(state.session);
+@@ -282,20 +282,53 @@ const collectLiveData = (): LiveData => {
      }
    }
  
--  return { statusById, branchByDirectory, approvals, titleById };
-+  return { statusById, branchByDirectory, approvals, titleById, authoritativeDirectories };
+-  return { statusById, branchByDirectory, approvals, sessionLists };
++  return { statusById, branchByDirectory, approvals, sessionLists, authoritativeDirectories };
  };
  
 -const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot => {
@@ -2549,12 +2573,9 @@ index 51121c770..1fb2040c4 100644
 +  const rowBase = readSidebarRowBase();
 +  const pinnedSessionIds = useSessionPinnedStore.getState().ids;
    const display = useSessionDisplayStore.getState();
--  const shownSections: Sections = {
-+  const shownSections = {
+   const shownSections: Sections = {
      chats: display.showChatsSection,
-     pinned: display.showPinnedSection,
-     work: useUIStore.getState().sessionWorkEnabled && display.showWorkSection,
-@@ -299,6 +349,11 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+@@ -313,6 +346,11 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
      customSections: true,
      pages: false,
    });
@@ -2566,15 +2587,31 @@ index 51121c770..1fb2040c4 100644
  
    const openTurnIds = collectOpenTurnSessionIds(useGlobalSessionStatusStore.getState().activeSessionIds, [
      useWorkflowActivityStore.getState().runningSessionIds,
-@@ -341,38 +396,37 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+@@ -355,15 +393,6 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
      return factsContext;
+   };
+ 
+-  const projectByDirectory = new Map<string, ProjectEntry | null>();
+-  const resolveDirectoryProject = (directory: string | null): ProjectEntry | null => {
+-    const key = directory ?? '';
+-    const known = projectByDirectory.get(key);
+-    if (known !== undefined) return known;
+-    const project = resolveProjectForSessionDirectory(projects, worktreesByProject, directory);
+-    projectByDirectory.set(key, project);
+-    return project;
+-  };
+   const admittedByDirectory = new Map<string, boolean>();
+   const isDirectoryAdmitted = (directory: string | null): boolean => {
+     const key = directory ?? '';
+@@ -374,38 +403,37 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+     return admitted;
    };
  
 -  type Sections = { chats: boolean; pinned: boolean; work: boolean };
 -  const hasRowIn = (session: Session, sections: Sections): boolean => {
 +  const chatInPinSection = (session: Session): boolean => {
      const directory = resolveGlobalSessionDirectory(session);
--    const isAdmitted = isSessionDirectoryAdmitted(directory, projects, worktreesByProject);
+-    const isAdmitted = isDirectoryAdmitted(directory);
 -    if (isChatDirectoryPath(directory) || session.projectID === CHAT_DRAFT_PROJECT_ID) {
 -      const isPinned = isSessionPinned(pinnedIds, session.directory, session.id);
 -      const inPinSection = (): boolean => isPinned && isChatListedInPinSections(
@@ -2588,7 +2625,7 @@ index 51121c770..1fb2040c4 100644
 -    return sessionHasSidebarRow(session, {
 -      isAdmitted,
 -      isPlaced: isSpaceDirectory(directory)
--        || resolveProjectForSessionDirectory(projects, worktreesByProject, directory) !== null,
+-        || resolveDirectoryProject(directory) !== null,
 -      isPinned: isSessionPinned(pinnedIds, session.directory, session.id),
 -      zones: sections,
 -    });
@@ -2631,7 +2668,7 @@ index 51121c770..1fb2040c4 100644
    if (!includeTray) {
      return { sessions: [], approvals: [], instanceName, usage: { mode: 'usage', groups: [] }, dockBadgeCount, dockUnreadSessions };
    }
-@@ -390,6 +444,16 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+@@ -434,6 +462,16 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
      return globalStatusById.get(id)?.status.type ?? fromStores ?? 'idle';
    };
  
@@ -2648,18 +2685,19 @@ index 51121c770..1fb2040c4 100644
    const rollupStatus = (family: string[]): TraySessionStatus => {
      const statuses = family.map((id) => resolveStatus(id));
      if (statuses.includes('busy')) return 'busy';
-@@ -398,22 +462,21 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+@@ -442,21 +480,21 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
      return 'idle';
    };
  
--  const sessions: TraySession[] = allSessions
--    .filter((s) => s?.id && !s.parentID)
--    .filter((session) => hasRowIn(session, allSections))
--    .slice()
+-  const sessions: TraySession[] = firstInOrder(
+-    allSessions.filter((s) => s?.id && !s.parentID && hasRowIn(s, allSections)),
+-    MAX_SESSIONS,
+-    compareSessionOrder,
+-  )
 +  const sessions: TraySession[] = rows.rootIds
 +    .flatMap((id) => rowBase.tree.sessionById.get(id) ?? [])
-     .sort(compareSessionOrder)
-     .slice(0, MAX_SESSIONS)
++    .sort(compareSessionOrder)
++    .slice(0, MAX_SESSIONS)
      .map((session) => {
 -      const family = [session.id, ...collectDescendants(session.id)];
 +      const family = familyByRoot.get(session.id) ?? [session];
@@ -2678,23 +2716,23 @@ index 51121c770..1fb2040c4 100644
          directory,
          subtitle: resolveSessionSubtitle(directory, session, projects, worktreesByProject, live.branchByDirectory),
        };
-@@ -423,12 +486,13 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+@@ -465,12 +503,13 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
+   const approvals: TrayApproval[] = [...live.approvals];
    const seen = new Set(approvals.map((a) => a.id));
    for (const [sessionId, pending] of useGlobalBlockingRequestsStore.getState().bySession) {
-     const sessionTitle = titleById.get(sessionId) || '';
 -    for (const request of pending.permissions) {
 +    const storeAuthoritative = live.authoritativeDirectories.has(normalizeProjectPath(pending.directory) ?? pending.directory);
 +    for (const request of storeAuthoritative ? [] : pending.permissions) {
        if (seen.has(request.id)) continue;
        seen.add(request.id);
-       approvals.push({ kind: 'permission', id: request.id, sessionId, sessionTitle, label: permissionLabel(request), directory: pending.directory, canSave: canSavePermission(request.save) });
+       approvals.push({ kind: 'permission', id: request.id, sessionId, sessionTitle: '', label: permissionLabel(request), directory: pending.directory, canSave: canSavePermission(request.save) });
      }
 -    for (const request of [...pending.forms, ...pending.pages]) {
 +    for (const request of [...(storeAuthoritative ? [] : pending.forms), ...pending.pages]) {
        if (seen.has(request.id)) continue;
        seen.add(request.id);
-       approvals.push({ kind: 'form', id: request.id, sessionId, sessionTitle, label: formLabel(request), directory: pending.directory, canSave: false });
-@@ -487,6 +551,14 @@ export const useTraySync = (): void => {
+       approvals.push({ kind: 'form', id: request.id, sessionId, sessionTitle: '', label: formLabel(request), directory: pending.directory, canSave: false });
+@@ -531,6 +570,14 @@ export const useTraySync = (): void => {
        }, FLUSH_DEBOUNCE_MS);
      };
  
@@ -2709,7 +2747,7 @@ index 51121c770..1fb2040c4 100644
      const unsubscribeGlobal = useGlobalSessionsStore.subscribe(() => scheduleFlush());
      const unsubscribeLocale = useI18nStore.subscribe((state, previous) => {
        if (state.dictionary !== previous.dictionary) scheduleFlush();
-@@ -498,10 +570,7 @@ export const useTraySync = (): void => {
+@@ -542,10 +589,7 @@ export const useTraySync = (): void => {
      const unsubscribePrWatches = usePrWatchStore.subscribe(() => scheduleFlush());
      const unsubscribeExtensionWaits = useExtensionWaitsStore.subscribe(() => scheduleFlush());
      const unsubscribeUI = useUIStore.subscribe((state, previous) => {
@@ -2721,7 +2759,7 @@ index 51121c770..1fb2040c4 100644
      });
      const unsubscribeProjects = useProjectsStore.subscribe(() => scheduleFlush());
      const unsubscribeWorktrees = useSessionUIStore.subscribe(() => scheduleFlush());
-@@ -510,17 +579,28 @@ export const useTraySync = (): void => {
+@@ -554,17 +598,28 @@ export const useTraySync = (): void => {
        if (state.showChatsSection !== previous.showChatsSection
          || state.showPinnedSection !== previous.showPinnedSection
          || state.showWorkSection !== previous.showWorkSection
@@ -2750,7 +2788,7 @@ index 51121c770..1fb2040c4 100644
        unsubscribeGlobal();
        unsubscribeLocale();
        unsubscribeGlobalStatus();
-@@ -534,6 +614,9 @@ export const useTraySync = (): void => {
+@@ -578,6 +633,9 @@ export const useTraySync = (): void => {
        unsubscribeWorktrees();
        unsubscribePins();
        unsubscribeSections();
@@ -2760,7 +2798,7 @@ index 51121c770..1fb2040c4 100644
      };
  
      if (!trayEnabled) {
-@@ -541,11 +624,7 @@ export const useTraySync = (): void => {
+@@ -585,11 +643,7 @@ export const useTraySync = (): void => {
        return stopBadgeSync;
      }
  
@@ -2774,7 +2812,7 @@ index 51121c770..1fb2040c4 100644
      const storeUnsubs = new Map<string, () => void>();
  
 diff --git a/packages/ui/src/lib/desktop.test.ts b/packages/ui/src/lib/desktop.test.ts
-index ff8b58472..ec890cc1e 100644
+index ff8b584..ec890cc 100644
 --- a/packages/ui/src/lib/desktop.test.ts
 +++ b/packages/ui/src/lib/desktop.test.ts
 @@ -162,7 +162,7 @@ describe('pending desktop session links', () => {
@@ -2809,7 +2847,7 @@ index ff8b58472..ec890cc1e 100644
 +  });
  });
 diff --git a/packages/ui/src/lib/desktop.ts b/packages/ui/src/lib/desktop.ts
-index 2fc4d5bce..8e03c3d4a 100644
+index 2fc4d5b..8e03c3d 100644
 --- a/packages/ui/src/lib/desktop.ts
 +++ b/packages/ui/src/lib/desktop.ts
 @@ -530,11 +530,11 @@ export const focusDesktopWindow = async (): Promise<boolean> => {
@@ -2827,7 +2865,7 @@ index 2fc4d5bce..8e03c3d4a 100644
      .catch((error) => {
        console.warn('[desktop] failed to open host session', error);
 diff --git a/packages/ui/src/lib/router/parseRoute.test.ts b/packages/ui/src/lib/router/parseRoute.test.ts
-index 5d8457d7e..f36568187 100644
+index 0610c3b..aea6c2f 100644
 --- a/packages/ui/src/lib/router/parseRoute.test.ts
 +++ b/packages/ui/src/lib/router/parseRoute.test.ts
 @@ -19,8 +19,15 @@ describe('parseRoute session', () => {
@@ -2849,7 +2887,7 @@ index 5d8457d7e..f36568187 100644
      expect(route.messageId).toBe('msg_123');
    });
 diff --git a/packages/ui/src/lib/router/parseRoute.ts b/packages/ui/src/lib/router/parseRoute.ts
-index 6b6112083..e86f7a449 100644
+index fb0455e..6945389 100644
 --- a/packages/ui/src/lib/router/parseRoute.ts
 +++ b/packages/ui/src/lib/router/parseRoute.ts
 @@ -13,6 +13,7 @@ export function parseRoute(searchParams?: URLSearchParams): RouteState {
@@ -2861,7 +2899,7 @@ index 6b6112083..e86f7a449 100644
      settingsPath: parseSettingsPath(params),
      diffFile: parseDiffFile(params),
 diff --git a/packages/ui/src/lib/router/types.ts b/packages/ui/src/lib/router/types.ts
-index cfe06fefb..2bd1e32d2 100644
+index efd01f8..d61b1e8 100644
 --- a/packages/ui/src/lib/router/types.ts
 +++ b/packages/ui/src/lib/router/types.ts
 @@ -3,6 +3,7 @@ import type { SidebarSection } from '@/constants/sidebar';
@@ -2872,15 +2910,17 @@ index cfe06fefb..2bd1e32d2 100644
    tab: RouteTab | null;
    settingsPath: string | null;
    diffFile: string | null;
-@@ -27,4 +28,5 @@ export const ROUTE_PARAMS = {
+@@ -28,6 +29,7 @@ export const ROUTE_PARAMS = {
    TAB: 'tab',
    SETTINGS: 'settings',
    FILE: 'file',
 +  KNOWN_SESSION: 'known',
- } as const;
+   ITEM: 'item',
+   ITEM_DIRECTORY: 'itemDir',
+   ITEM_TAB: 'itemTab',
 diff --git a/packages/ui/src/lib/sidebarSessionRows.test.ts b/packages/ui/src/lib/sidebarSessionRows.test.ts
 deleted file mode 100644
-index a0c421410..000000000
+index a0c4214..0000000
 --- a/packages/ui/src/lib/sidebarSessionRows.test.ts
 +++ /dev/null
 @@ -1,31 +0,0 @@
@@ -2917,7 +2957,7 @@ index a0c421410..000000000
 -});
 diff --git a/packages/ui/src/lib/sidebarSessionRows.ts b/packages/ui/src/lib/sidebarSessionRows.ts
 deleted file mode 100644
-index 774465daf..000000000
+index 774465d..0000000
 --- a/packages/ui/src/lib/sidebarSessionRows.ts
 +++ /dev/null
 @@ -1,11 +0,0 @@
@@ -2933,7 +2973,7 @@ index 774465daf..000000000
 -  return isPlaced || (zones.pinned && isPinned) || (zones.work && isSessionInWork(session));
 -};
 diff --git a/packages/ui/src/lib/spaces/spaces-store.ts b/packages/ui/src/lib/spaces/spaces-store.ts
-index 2f2955ff1..4f2add174 100644
+index 2f2955f..4f2add1 100644
 --- a/packages/ui/src/lib/spaces/spaces-store.ts
 +++ b/packages/ui/src/lib/spaces/spaces-store.ts
 @@ -313,7 +313,7 @@ export const useSpaceDirectoryStopped = (directory: string | null | undefined):
@@ -2946,10 +2986,10 @@ index 2f2955ff1..4f2add174 100644
      const entry = journey?.get(mark.id);
      return entry ? { ...mark, taskTitle: entry.taskTitle ?? null } : mark;
 diff --git a/packages/ui/src/sync/DOCUMENTATION.md b/packages/ui/src/sync/DOCUMENTATION.md
-index 5a8ce1d15..51fb4bf14 100644
+index c20c8f4..d263330 100644
 --- a/packages/ui/src/sync/DOCUMENTATION.md
 +++ b/packages/ui/src/sync/DOCUMENTATION.md
-@@ -1222,6 +1222,10 @@ Pending permissions and forms get the same treatment in `global-blocking-request
+@@ -1352,6 +1352,10 @@ Pending permissions and forms get the same treatment in `global-blocking-request
  
  The host owns waiting pages directly, so its complete `pending` map is authoritative for its own page waits. `readHostBlockingRequestsSnapshot` clears pages omitted from that map and overlays page events received during the read, including a settlement whose ask never reached this client. Otherwise a delayed snapshot can resurrect an answered page, and a lost settlement leaves a question badge indefinitely. Observers live only for the read and runtime reset invalidates them. Unchanged entries keep their references. Failed reads and hosts that omit `pending` clear nothing; isolated-space page waits belong to their own server and are left untouched. Forms and permissions remain additive because their host map only forwards OpenCode events and can itself miss a settlement.
  
@@ -2960,7 +3000,7 @@ index 5a8ce1d15..51fb4bf14 100644
  A `permission.asked` in a session whose permission mode answers without the user (`auto`, or `safety` while a classification provider can run) is held back in `handleEvent`: no card, no row badge, no toast, and no entry in the cross-directory blocking-request index (which feeds collapsed rows, the tray and run overviews), so a request the server accepts never flashes on screen. The replay for the user applies global effects, which adds it to the index then. The host seed is not filtered this way: a page loaded while the server is still classifying a request can show it until the server answers. The server reports a request it did not answer (the safety net held it, Jev failed, or the reply failed) as `openchamber.permission-left-for-user`; the held-back event is then replayed as an `ask` request, stored and announced, in a directory with or without a store. `permission.replied` drops a held-back request. A report that arrives before its request is remembered (bounded), and that request is shown at once. VS Code never holds back: its extension host answers in the webview. A request held back while the client disconnects reaches the store through reconnect reconciliation, which does not consult the mode.
  
  Holding back is only safe while the client hears both the modes and the reports. The main event stream carries them only over the WebSocket; over SSE it is OpenCode's own stream. So the server also sends `openchamber:permission-auto-accept.updated` and `.left-for-user` on the control stream, which every web, desktop and mobile window keeps open, and `subscribePermissionPolicySync` (`permission-mode-sync.ts`) feeds them into `handleEvent`. Over the WebSocket each arrives twice; a second policy of the same revision and a second report for a request already shown change nothing. Each connection of the control stream reads the modes again, the host's (`usePermissionStore.hydrate`) and each known space's (`refreshSpaceModes`): a mode changed in another window while this one was cut off was never announced to it, and a stale `auto` would hide every request of that session for the life of the window. The host's `openchamber:space-permission-stream` announcement re-reads that space's modes from the control stream too.
-@@ -1349,7 +1353,7 @@ Live activity/status indicators must not depend on this cache. They must use the
+@@ -1481,7 +1485,7 @@ Live activity/status indicators must not depend on this cache. They must use the
  
  ### Unread sessions
  
@@ -2971,7 +3011,7 @@ index 5a8ce1d15..51fb4bf14 100644
  
 diff --git a/packages/ui/src/sync/__tests__/stale-runtime-global-effects.test.ts b/packages/ui/src/sync/__tests__/stale-runtime-global-effects.test.ts
 new file mode 100644
-index 000000000..7988e484a
+index 0000000..7988e48
 --- /dev/null
 +++ b/packages/ui/src/sync/__tests__/stale-runtime-global-effects.test.ts
 @@ -0,0 +1,41 @@
@@ -3017,10 +3057,10 @@ index 000000000..7988e484a
 +  })
 +})
 diff --git a/packages/ui/src/sync/session-actions.test.ts b/packages/ui/src/sync/session-actions.test.ts
-index 6ae33c5e4..182a9ce4e 100644
+index 4b393bb..398ae85 100644
 --- a/packages/ui/src/sync/session-actions.test.ts
 +++ b/packages/ui/src/sync/session-actions.test.ts
-@@ -507,6 +507,7 @@ mock.module("@/lib/runtime-fetch", () => ({
+@@ -513,6 +513,7 @@ mock.module("@/lib/runtime-fetch", () => ({
  }))
  
  mock.module("./global-session-status", () => ({
@@ -3028,7 +3068,7 @@ index 6ae33c5e4..182a9ce4e 100644
    useGlobalSessionStatusStore: {
      getState: () => ({
        statusById: new Map<string, { type: string }>(),
-@@ -2786,6 +2787,23 @@ describe("respondToPermission passes directory", () => {
+@@ -2800,6 +2801,23 @@ describe("respondToPermission passes directory", () => {
      expect(replyCalls.filter((call) => call.method === "permission.reply").map((call) => call.params.directory)).toEqual(["/test/project/wt"])
    })
  
@@ -3053,7 +3093,7 @@ index 6ae33c5e4..182a9ce4e 100644
      const permission = buildPermission("perm-unread", "session-unread")
      const store = createStore({ "session-unread": [permission] })
 diff --git a/packages/ui/src/sync/session-actions.ts b/packages/ui/src/sync/session-actions.ts
-index ed5ca80bf..0e6a3207b 100644
+index 7ecc4fd..e21a5e8 100644
 --- a/packages/ui/src/sync/session-actions.ts
 +++ b/packages/ui/src/sync/session-actions.ts
 @@ -1,5 +1,6 @@
@@ -3063,7 +3103,7 @@ index ed5ca80bf..0e6a3207b 100644
  import { readSubagentRun } from "@/lib/opencode/subagent-run"
  import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
  import { isAutoModel } from "@/lib/routing/autoModel"
-@@ -2060,6 +2061,18 @@ export async function abortCurrentOperation(sessionId: string): Promise<void> {
+@@ -2039,6 +2040,18 @@ export async function abortCurrentOperation(sessionId: string): Promise<void> {
  }
  
  
@@ -3082,7 +3122,7 @@ index ed5ca80bf..0e6a3207b 100644
  export async function respondToPermission(
    sessionId: string,
    requestId: string,
-@@ -2071,16 +2084,7 @@ export async function respondToPermission(
+@@ -2050,16 +2063,7 @@ export async function respondToPermission(
      sessionId,
      resolveDirectoryForBlockingRequest("permission", sessionId, requestId) || getSessionDirectory(sessionId),
    )).directory
@@ -3100,7 +3140,7 @@ index ed5ca80bf..0e6a3207b 100644
  }
  
  export async function dismissPermission(
-@@ -2092,16 +2096,7 @@ export async function dismissPermission(
+@@ -2071,16 +2075,7 @@ export async function dismissPermission(
      sessionId,
      resolveDirectoryForBlockingRequest("permission", sessionId, requestId) || getSessionDirectory(sessionId),
    )
@@ -3119,12 +3159,12 @@ index ed5ca80bf..0e6a3207b 100644
  
  export async function dismissOpenPermissionsForSession(sessionId: string): Promise<boolean> {
 diff --git a/packages/ui/src/sync/sync-event-dispatch.ts b/packages/ui/src/sync/sync-event-dispatch.ts
-index 3c2838eb0..d596d91be 100644
+index 5567ac6..27ded6a 100644
 --- a/packages/ui/src/sync/sync-event-dispatch.ts
 +++ b/packages/ui/src/sync/sync-event-dispatch.ts
-@@ -169,7 +169,7 @@ export function handleEvent(
-     ? resolveCachedSessionDirectory(payload.properties.sessionID)
-     : null
+@@ -172,7 +172,7 @@ export function handleEvent(
+ 
+   if (!globalEffectsAlreadyApplied && expectedRuntimeKey === getRuntimeKey()) noteSessionChildEvent(payload)
  
 -  if (!globalEffectsAlreadyApplied) {
 +  if (!globalEffectsAlreadyApplied && expectedRuntimeKey === getRuntimeKey()) {
@@ -3132,7 +3172,7 @@ index 3c2838eb0..d596d91be 100644
        && !autoAnswerDeclined
        && isHeldUntilAutoAnswered(payload.properties)
 diff --git a/packages/web/src/runtimeConfig.test.ts b/packages/web/src/runtimeConfig.test.ts
-index 93d6ab9e7..e54827557 100644
+index 93d6ab9..e548275 100644
 --- a/packages/web/src/runtimeConfig.test.ts
 +++ b/packages/web/src/runtimeConfig.test.ts
 @@ -121,6 +121,43 @@ describe('createConfiguredWebAPIs', () => {
@@ -3180,7 +3220,7 @@ index 93d6ab9e7..e54827557 100644
      const current = makeWindow();
      current.__OPENCHAMBER_API_BASE_URL__ = 'http://127.0.0.1:3901';
 diff --git a/packages/web/src/runtimeConfig.ts b/packages/web/src/runtimeConfig.ts
-index 14f666c94..978217dfe 100644
+index 14f666c..978217d 100644
 --- a/packages/web/src/runtimeConfig.ts
 +++ b/packages/web/src/runtimeConfig.ts
 @@ -20,6 +20,17 @@ const sameOrigin = (left: string, right: string): boolean => {

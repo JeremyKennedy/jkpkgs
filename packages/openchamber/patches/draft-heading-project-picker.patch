@@ -1,13 +1,13 @@
 diff --git a/packages/ui/src/components/chat/DOCUMENTATION.md b/packages/ui/src/components/chat/DOCUMENTATION.md
-index 8bc1f076b..7a4397742 100644
+index 9660e50..6b2553e 100644
 --- a/packages/ui/src/components/chat/DOCUMENTATION.md
 +++ b/packages/ui/src/components/chat/DOCUMENTATION.md
-@@ -185,7 +185,15 @@ OpenCode access.
-   native activation, so managing a starter cannot run its enclosing row.
- - Draft headings remain shared for one visit to the new-session screen, including
-   changes of draft ID. Their index is reactive state, and project-name
--  substitution treats replacement metacharacters literally.
-+  substitution treats replacement metacharacters literally. Where the heading
+@@ -190,7 +190,15 @@ OpenCode access.
+   where the browser supports `overflow: clip`: fonts whose letters are taller
+   than the heading's line (Noto Sans SC, Segoe UI) would otherwise lose the
+   tails of p, y and g. Older WebKit (iOS 15) keeps the two-way clip through the
+-  `@supports` guard, so a long name never spills over the text after it.
++  `@supports` guard, so a long name never spills over the text after it. Where the heading
 +  opens the project picker, the name sits in a button with no padding of its
 +  own: a `::before` larger than the button draws the hit area and the hover
 +  and focus fill, so the name keeps the width it has in the plain heading and
@@ -20,7 +20,7 @@ index 8bc1f076b..7a4397742 100644
    truncate to `:10`. Fenced-output matching requires an extension-bearing path
    and does not recognize backslash-separated Windows paths; inline-code
 diff --git a/packages/ui/src/components/chat/DraftProjectName.tsx b/packages/ui/src/components/chat/DraftProjectName.tsx
-index 7436828ac..9f15ad0ed 100644
+index e1a3ecd..1f42e6b 100644
 --- a/packages/ui/src/components/chat/DraftProjectName.tsx
 +++ b/packages/ui/src/components/chat/DraftProjectName.tsx
 @@ -1,5 +1,6 @@
@@ -32,7 +32,7 @@ index 7436828ac..9f15ad0ed 100644
  const graphemes = Segmenter ? new Segmenter() : null;
 @@ -15,27 +16,46 @@ const lastGraphemeStart = (label: string): number => {
  
- const MORPH_CLASS = 'inline-block max-w-full align-top font-medium data-[width-morphing]:overflow-hidden data-[width-morphing]:whitespace-nowrap';
+ const MORPH_CLASS = 'inline-block max-w-full align-top font-medium data-[width-morphing]:overflow-hidden data-[width-morphing]:supports-[overflow:clip]:overflow-x-clip data-[width-morphing]:supports-[overflow:clip]:overflow-y-visible data-[width-morphing]:whitespace-nowrap';
  
 -export const DraftProjectName: React.FC<{ label: string; trailingText?: string }> = ({ label, trailingText }) => {
 +const PickerTarget: React.FC<{ onOpenPicker?: () => void; children: React.ReactNode }> = ({ onOpenPicker, children }) => {
@@ -56,8 +56,8 @@ index 7436828ac..9f15ad0ed 100644
      const ref = React.useRef<HTMLSpanElement>(null);
      useWidthMorph(ref);
      if (trailingText === undefined) {
--        return <span ref={ref} className="inline-block max-w-full overflow-hidden whitespace-nowrap align-top font-medium">{label}</span>;
-+        return <PickerTarget onOpenPicker={onOpenPicker}><span ref={ref} className="inline-block max-w-full overflow-hidden whitespace-nowrap align-top font-medium">{label}</span></PickerTarget>;
+-        return <span ref={ref} className="inline-block max-w-full overflow-hidden supports-[overflow:clip]:overflow-x-clip supports-[overflow:clip]:overflow-y-visible whitespace-nowrap align-top font-medium">{label}</span>;
++        return <PickerTarget onOpenPicker={onOpenPicker}><span ref={ref} className="inline-block max-w-full overflow-hidden supports-[overflow:clip]:overflow-x-clip supports-[overflow:clip]:overflow-y-visible whitespace-nowrap align-top font-medium">{label}</span></PickerTarget>;
      }
  
      const punctuation = leadingPunctuation(trailingText);
@@ -85,7 +85,7 @@ index 7436828ac..9f15ad0ed 100644
          </>
      );
 diff --git a/packages/ui/src/components/chat/column/DraftWelcome.tsx b/packages/ui/src/components/chat/column/DraftWelcome.tsx
-index 2964ced28..c745f2c8e 100644
+index 2964ced..c745f2c 100644
 --- a/packages/ui/src/components/chat/column/DraftWelcome.tsx
 +++ b/packages/ui/src/components/chat/column/DraftWelcome.tsx
 @@ -1,10 +1,13 @@
@@ -156,10 +156,10 @@ index 2964ced28..c745f2c8e 100644
              <DraftPresetChips
                  onSubmit={(starter) => useInputStore.getState().requestPresetSubmit(starter.submitText, starter.ref.type)}
 diff --git a/packages/ui/src/components/chat/composer/DOCUMENTATION.md b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
-index f74b8924d..2b55877d2 100644
+index cadc14c..d4ee5f9 100644
 --- a/packages/ui/src/components/chat/composer/DOCUMENTATION.md
 +++ b/packages/ui/src/components/chat/composer/DOCUMENTATION.md
-@@ -903,7 +903,7 @@ the row's head states the file and line it anchors to.
+@@ -927,7 +927,7 @@ the row's head states the file and line it anchors to.
  |---|---|
  | `language/` | What the text *means*: `@` references, `/` and `#` tokens, markdown, and which picker a caret asks for |
  | `editor/` | The CodeMirror view that renders the language and owns the caret |
@@ -168,7 +168,7 @@ index f74b8924d..2b55877d2 100644
  | `comment/` | Mobile comment mode: quoted-selection state, its scope ownership, and the shell that replaces the composer while a comment is written |
  | `submit/` | Turning what the user has into what gets sent. `guestCommands.ts` routes an extension's slash command (`contributes.commands`) before anything is sent: `/name args` never reaches the model, the extension resolves it into a chip |
  | `attachments/` | Files: paths, drop payloads |
-@@ -1706,6 +1706,39 @@ command can leave the queue untouched and delivery can take only part of it.
+@@ -1754,6 +1754,39 @@ command can leave the queue untouched and delivery can take only part of it.
    draft target UI is mounted.
    Keyboard selection returns focus to the current form's composer, including
    when the selected value is unchanged.
@@ -209,7 +209,7 @@ index f74b8924d..2b55877d2 100644
    mention picker after its IME guard.
  
 diff --git a/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx b/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx
-index b84e657f5..3c00e7c7c 100644
+index b84e657..3c00e7c 100644
 --- a/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx
 +++ b/packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx
 @@ -1,16 +1,23 @@
@@ -244,18 +244,18 @@ index b84e657f5..3c00e7c7c 100644
      );
  };
 diff --git a/packages/ui/src/components/chat/composer/input/renderComposerForm.tsx b/packages/ui/src/components/chat/composer/input/renderComposerForm.tsx
-index bc3bca324..3275fcb47 100644
+index 773375f..c983b33 100644
 --- a/packages/ui/src/components/chat/composer/input/renderComposerForm.tsx
 +++ b/packages/ui/src/components/chat/composer/input/renderComposerForm.tsx
-@@ -57,6 +57,7 @@ import { PermissionDock } from '@/components/chat/PermissionDock';
- import { MessageSelectionBar } from '@/components/chat/messageSelection/MessageSelectionBar';
+@@ -58,6 +58,7 @@ import { MessageSelectionBar } from '@/components/chat/messageSelection/MessageS
+ import { ComposerUnderMessageSelectionContext } from '@/lib/dictation/composerRecording';
  import type { ChatInputProps } from './chatInputProps';
  import { renderDraftTitle } from './ComposerDraftTitle';
 +import { requestDraftProjectPicker } from '../state/draftProjectPickerRequest';
  import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES, MOBILE_COMPOSER_BOUND_GAP_PX } from './composerInputLimits';
  import { MemoComposerDictation, MemoModelControls } from './memoComposerControls';
  
-@@ -222,7 +223,7 @@ export function renderComposerForm({
+@@ -224,7 +225,7 @@ export function renderComposerForm({
              {showDesktopDraftPresentation ? (
                  <div className={cn('chat-input-column mb-7 text-center', draftPresentationClassName)}>
                      <h1 className="text-balance text-2xl font-normal tracking-tight text-foreground md:text-3xl">
@@ -265,7 +265,7 @@ index bc3bca324..3275fcb47 100644
                  </div>
              ) : null}
 diff --git a/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts b/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts
-index 2dd6bee19..d21bcd633 100644
+index 2dd6bee..d21bcd6 100644
 --- a/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts
 +++ b/packages/ui/src/components/chat/composer/input/useComposerDraftTarget.ts
 @@ -13,12 +13,13 @@ import { useDraftHeading } from '../../useDraftHeading';
@@ -306,7 +306,7 @@ index 2dd6bee19..d21bcd633 100644
      const [newSpaceProject, setNewSpaceProject] = React.useState<{ id: string; path: string } | null>(null);
 diff --git a/packages/ui/src/components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx b/packages/ui/src/components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx
 new file mode 100644
-index 000000000..16d7223cd
+index 0000000..16d7223
 --- /dev/null
 +++ b/packages/ui/src/components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx
 @@ -0,0 +1,108 @@
@@ -420,7 +420,7 @@ index 000000000..16d7223cd
 +});
 diff --git a/packages/ui/src/components/chat/composer/state/draftProjectPickerRequest.ts b/packages/ui/src/components/chat/composer/state/draftProjectPickerRequest.ts
 new file mode 100644
-index 000000000..cff8df1d3
+index 0000000..cff8df1
 --- /dev/null
 +++ b/packages/ui/src/components/chat/composer/state/draftProjectPickerRequest.ts
 @@ -0,0 +1,30 @@
@@ -455,7 +455,7 @@ index 000000000..cff8df1d3
 +    return useDraftProjectPickerOpenStore((state) => state.open);
 +}
 diff --git a/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx b/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx
-index fe1f1128e..7bc82d930 100644
+index fe1f112..7bc82d9 100644
 --- a/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx
 +++ b/packages/ui/src/components/chat/composer/ui/DraftTargetSelectors.tsx
 @@ -44,6 +44,8 @@ import { isSpaceDirectory } from '@/lib/spaces/space-route';
@@ -501,7 +501,7 @@ index fe1f1128e..7bc82d930 100644
                      setProjectActiveId(null);
                      const reason = eventDetails?.reason;
 diff --git a/packages/ui/src/components/chat/useDraftHeading.ts b/packages/ui/src/components/chat/useDraftHeading.ts
-index 95290f57f..95aeaa112 100644
+index 95290f5..95aeaa1 100644
 --- a/packages/ui/src/components/chat/useDraftHeading.ts
 +++ b/packages/ui/src/components/chat/useDraftHeading.ts
 @@ -17,20 +17,19 @@ useSessionUIStore.subscribe((state, previous) => {
@@ -530,7 +530,7 @@ index 95290f57f..95aeaa112 100644
 +  return line;
  }
 diff --git a/packages/ui/src/hooks/DOCUMENTATION.md b/packages/ui/src/hooks/DOCUMENTATION.md
-index 4fdceeb0a..ea78cdc70 100644
+index 04439b0..0e0194c 100644
 --- a/packages/ui/src/hooks/DOCUMENTATION.md
 +++ b/packages/ui/src/hooks/DOCUMENTATION.md
 @@ -4,7 +4,7 @@
@@ -544,7 +544,7 @@ index 4fdceeb0a..ea78cdc70 100644
  
 diff --git a/packages/ui/src/hooks/useDraftProjectPickerOwner.ts b/packages/ui/src/hooks/useDraftProjectPickerOwner.ts
 new file mode 100644
-index 000000000..ed0d48894
+index 0000000..ed0d488
 --- /dev/null
 +++ b/packages/ui/src/hooks/useDraftProjectPickerOwner.ts
 @@ -0,0 +1,24 @@
@@ -573,14 +573,11 @@ index 000000000..ed0d48894
 +    }, [owner, pickerOpen]);
 +}
 diff --git a/scripts/perf/draft-welcome.browser.test.mjs b/scripts/perf/draft-welcome.browser.test.mjs
-index 3841c2989..4b6e83a5b 100644
+index 2188723..44fdb8f 100644
 --- a/scripts/perf/draft-welcome.browser.test.mjs
 +++ b/scripts/perf/draft-welcome.browser.test.mjs
-@@ -23,15 +23,22 @@ async function createDraftFixture() {
-     import { useUIStore } from '@/stores/useUIStore';
-     import { useSessionUIStore } from '@/sync/session-ui-store';
+@@ -26,14 +26,18 @@ async function createDraftFixture() {
      import '@/index.css';
-+    import { renderDraftTitle } from '@/components/chat/composer/input/ComposerDraftTitle';
  
      const params = new URLSearchParams(location.search);
 +    // VS Code shows no project picker, so its heading is the plain one.
@@ -592,15 +589,14 @@ index 3841c2989..4b6e83a5b 100644
      useProjectsStore.setState({ projects, activeProjectId: projects[0].id });
      useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projects[0].id, lead: params.get('lead') === '1' });
      window.chooseProject = (i) => useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: projects[i].id, directoryOverride: projects[i].path });
--    createRoot(document.getElementById('root')).render(<I18nProvider><DraftWelcome /></I18nProvider>);
-+    // The desktop heading above the composer renders the same name through renderDraftTitle.
+     // The desktop heading above the composer renders the same name through renderDraftTitle.
+-    const desktopHeading = <h1 className="text-3xl">{renderDraftTitle('Where do we start in ' + labels[0] + '?', labels[0])}</h1>;
 +    const openPicker = params.get('picker') === '1' ? () => {} : undefined;
 +    const desktopHeading = <h1 className="text-3xl">{renderDraftTitle('Where do we start in {project}?', labels[0], openPicker)}</h1>;
-+    createRoot(document.getElementById('root')).render(<I18nProvider>{params.get('view') === 'desktop' ? desktopHeading : <DraftWelcome />}</I18nProvider>);
+     createRoot(document.getElementById('root')).render(<I18nProvider>{params.get('view') === 'desktop' ? desktopHeading : <DraftWelcome />}</I18nProvider>);
    `);
    // The plain draft heading picks a random line; pin it to one that ends in words.
-   writeFileSync(path.join(fixture, 'easter-egg-copy.ts'), `
-@@ -178,6 +185,38 @@ async function assertHeadingFits(client, url, project, { lead = true, template =
+@@ -181,6 +185,38 @@ async function assertHeadingFits(client, url, project, { lead = true, template =
    assertLayout(await evaluate(measureHeading));
  }
  
@@ -636,17 +632,17 @@ index 3841c2989..4b6e83a5b 100644
 +  }
 +}
 +
- let chrome;
- try {
-   chrome = resolveChrome(process.env.OPENCHAMBER_TEST_CHROME);
-@@ -208,6 +247,10 @@ test('a compact new-session heading shows a long project name and the text after
-     // A short draft area, such as a phone in landscape: a tall heading must stay reachable.
+ // A font whose letters are taller than the heading's line (Noto Sans SC, Segoe UI at 1.2) must keep the
+ // tails of p, y and g. A line height of 1 makes every font that tall.
+ async function assertNameTailsVisible(client, url, { view, switchProjects = false }) {
+@@ -267,7 +303,10 @@ test('a new-session heading shows a long project name and the text after it insi
      await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: true });
      await assertHeadingFits(client, fixture.url, 'project-'.repeat(32), { lead: false });
+     await assertNameTailsVisible(client, fixture.url, { view: 'compact', switchProjects: true });
 +    await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 +    await assertPickerTargetKeepsNameWidth(client, fixture.url, { view: 'compact', variants: ['runtime=vscode', 'mobile=0', 'mobile=1'] });
-+    await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+     await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 +    await assertPickerTargetKeepsNameWidth(client, fixture.url, { view: 'desktop', variants: ['picker=0', 'picker=1'] });
+     await assertNameTailsVisible(client, fixture.url, { view: 'desktop' });
    } finally {
      client?.close();
-     if (browser && browser.exitCode === null) {

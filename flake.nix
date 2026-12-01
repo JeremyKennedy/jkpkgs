@@ -12,7 +12,7 @@
   };
   inputs.openchamber = {
     # The release tag, so the jkpkgs refresh's TagRef rewrite can move it.
-    url = "github:openchamber/openchamber/v2.8.1";
+    url = "github:openchamber/openchamber/v2.8.2";
     flake = false;
   };
   inputs.rust-overlay = {
