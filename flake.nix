@@ -183,6 +183,38 @@
               node work/scripts/assert-openchamber-patch-overlap.mjs
               touch $out
             '';
+          # The patched tree must type-check, not only build. Vite does not
+          # type-check, so a patch that calls a helper it never imported still
+          # builds green and throws at runtime (dictation-recovery shipped
+          # exactly that, and every composer render failed until #475). This
+          # check runs the repository's own type-check on the same patched
+          # source and the same dependency tree the core builds from, so the
+          # failure lands on the pull request instead of on a user.
+          openchamber-queue-types =
+            let
+              core = packages.openchamber.passthru.core;
+            in
+            pkgs.runCommand "openchamber-queue-types" {
+              nativeBuildInputs = [
+                pkgs.bun
+                pkgs.nodejs
+              ];
+            } ''
+              cp -a ${core.src} work
+              chmod -R u+w work
+              cd work
+              cp -a ${core.passthru.bunDeps}/. .
+              chmod -R u+w .
+              bun ${./packages/openchamber/prune-foreign-platforms.mjs} .
+              patchShebangs node_modules
+              export HOME="$PWD/.home"
+              mkdir -p "$HOME"
+              # The server type-check resolves @openchamber/sdk from its dist, as
+              # the core's own build does before it builds the web.
+              bun run --cwd packages/sdk build
+              bun run type-check
+              touch $out
+            '';
           # Every client patch's marker is in the mobile bundle. The Android
           # APK packages packages/mobile/dist, which upstream's
           # prepare-web-assets.mjs makes by copying the web build and serving
@@ -214,7 +246,7 @@
         ) packages
         // extraTests
         // {
-          inherit dsh-platform-matrix openchamber-queue openchamber-mobile-markers;
+          inherit dsh-platform-matrix openchamber-queue openchamber-queue-types openchamber-mobile-markers;
         }
       );
     };
