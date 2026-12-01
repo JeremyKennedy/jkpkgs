@@ -125,10 +125,26 @@ index 22241d515..8d51e8611 100644
          <SettingsFieldRow
            settingsItem="sessions.work-page-size"
 diff --git a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-index 94969030c..fcf4a6ee1 100644
+index 94969030c..b887f22a7 100644
 --- a/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
 +++ b/packages/ui/src/components/session/sidebar/DOCUMENTATION.md
-@@ -1042,8 +1042,8 @@ the muted action color / check in `status.success`, one icon size up because
+@@ -955,9 +955,12 @@ display menu's In work toggle (`showWorkSection`, `sidebarShowWorkSection`,
+ per surface, on by default) shows it. The block ranks what needs the user
+ first: a work waiting on a permission, a question or a page
+ (`orderInWorkWorksByAttention` in `works/sidebarWorks.ts`), then one whose
+-turn runs, then one whose finished turn is unread or that Jev says looks done,
+-then the rest; each tier keeps the lifecycle order, and a worktree begun with
+-a draft still leads the block. It opens with the number of
++turn runs, then one whose finished turn is unread or that Jev says looks done
++while the done hint setting (`sessionDoneHintEnabled`) is on, then the rest;
++each tier keeps the lifecycle order, and a worktree begun with a draft still
++leads the block. With the setting off, `looksDone` is false in
++`buildInWorkAttention`, so a work that looks done ranks by the rest of its
++attention only. It opens with the number of
+ works set in Settings, Sessions (`workPageSize`, `sidebarWorkPageSize`, per
+ surface, 1 to 50, 7 by default: `DEFAULT_WORK_PAGE_SIZE` in
+ `lib/sidebarSections.ts`), apart from the project batch `sessionBatchSize`, and
+@@ -1042,8 +1045,8 @@ the muted action color / check in `status.success`, one icon size up because
  the glyph draws small), quick archive/delete, the menu. Pin/unpin lives in the
  menu only. Touch layouts (`alwaysShowActions`) keep Track / Done in the menu.
  At rest a row in work shows a grey check only while Jev's done hint is
@@ -140,7 +156,7 @@ index 94969030c..fcf4a6ee1 100644
  (top-level rows), Track / Done (rows that are works, feature on), delete, rename;
  AI rename sits inside the rename editor. Phone rows also show the goal glyph and the permission/question badges
 diff --git a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
-index 9f7e61178..5d8bd39d9 100644
+index 9f7e61178..64155fa6b 100644
 --- a/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 +++ b/packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx
 @@ -460,6 +460,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
@@ -151,6 +167,15 @@ index 9f7e61178..5d8bd39d9 100644
    const showWorkSection = useSessionDisplayStore((state) => state.showWorkSection);
    const showPinnedSection = useSessionDisplayStore((state) => state.showPinnedSection);
    const keepPinnedInPlace = useSessionDisplayStore((state) => state.keepPinnedInPlace);
+@@ -561,7 +562,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
+   const { removingWorktreePaths, hiddenWorktreeGroupKeys, listedSections } = useWorktreeVisibility({ workIndex, sessionOwners: ownership.bySessionId, draftGroupKeys: draftPlacement.byGroupKey, openDraftDirectory, groupStatusByKey, foldersMap, searching: view.hasSessionSearchQuery, sections: orderedSectionsForRender, authoritativeSections: projectSections });
+   const lastWorkKeysRef = React.useRef<readonly string[]>([]);
+   const holdProjects = React.useCallback((hold: boolean) => setHeldProjectOrder(hold && holdsProjectOrder ? shownProjectOrderRef.current : null), [holdsProjectOrder]);
+-  const inWorkOrder = useInWorkOrder({ enabled: view.isVisible && showWork, sessionById: collection.sessionById, childrenMap: collection.childrenMap, shownKeysRef: lastWorkKeysRef, holdProjects });
++  const inWorkOrder = useInWorkOrder({ enabled: view.isVisible && showWork, doneHintEnabled: sessionDoneHintEnabled, sessionById: collection.sessionById, childrenMap: collection.childrenMap, shownKeysRef: lastWorkKeysRef, holdProjects });
+   const isPinnedWork = React.useCallback((ref: SidebarWorkRef): boolean => {
+     if (ref.kind === 'group') return ref.group.worktree?.pinnedAt !== undefined;
+     const root = collection.sessionById.get(ref.rootSessionId);
 @@ -634,7 +635,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
      return byMember;
    }, [foldersMap, topology.projects]);
@@ -170,7 +195,7 @@ index 9f7e61178..5d8bd39d9 100644
      if (!sectionDraft) return;
      const count = sectionDraft.grouping === 'project'
 diff --git a/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts b/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
-index 837f7cdef..fa42e289b 100644
+index 837f7cdef..dac6804d0 100644
 --- a/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/workFacts.test.ts
 @@ -8,9 +8,9 @@ const session = (metadata: Session['metadata']): Session => ({
@@ -198,8 +223,28 @@ index 837f7cdef..fa42e289b 100644
    test('a session updated into a new record is read again', () => {
      const before = session({ openchamber: { kind: 'scheduled' } });
      expect(factsFor(before)).toMatchObject({ scheduled: true, lead: false, inWork: false });
+@@ -28,9 +34,9 @@ describe('buildSidebarWorkFacts', () => {
+ });
+ 
+ describe('buildInWorkAttention', () => {
+-  const attentionFor = (record: Session, activeIds: ReadonlySet<string> = new Set(), blockingIds: ReadonlySet<string> = new Set(), unreadIds: ReadonlySet<string> = new Set()) => buildInWorkAttention(
++  const attentionFor = (record: Session, activeIds: ReadonlySet<string> = new Set(), blockingIds: ReadonlySet<string> = new Set(), unreadIds: ReadonlySet<string> = new Set(), doneHintEnabled = true) => buildInWorkAttention(
+     { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1' },
+-    { sessionById: new Map([['s1', record]]), childrenMap: new Map(), activeIds, blockingIds, unreadIds },
++    { sessionById: new Map([['s1', record]]), childrenMap: new Map(), activeIds, blockingIds, unreadIds, doneHintEnabled },
+   );
+ 
+   test('a work ranks a waiting request, then its own turn, unread, or a done hint', () => {
+@@ -38,6 +44,7 @@ describe('buildInWorkAttention', () => {
+     expect(attentionFor(session({}), new Set(), new Set(['s1']))).toMatchObject({ needsAnswer: true, running: false });
+     expect(attentionFor(session({}), new Set(), new Set(), new Set(['s1']))).toMatchObject({ unread: true, running: false });
+     expect(attentionFor(session({ openchamber: { work: { state: 'open', suggestDoneAt: 3 } } }))).toMatchObject({ looksDone: true });
++    expect(attentionFor(session({ openchamber: { work: { state: 'open', suggestDoneAt: 3 } } }), new Set(), new Set(), new Set(), false)).toMatchObject({ looksDone: false });
+     expect(attentionFor(session({}))).toMatchObject({ needsAnswer: false, running: false, unread: false, looksDone: false });
+   });
+ });
 diff --git a/packages/ui/src/components/session/sidebar/sections/workFacts.ts b/packages/ui/src/components/session/sidebar/sections/workFacts.ts
-index bb6d56f6b..70da351d6 100644
+index bb6d56f6b..0c80d12e6 100644
 --- a/packages/ui/src/components/session/sidebar/sections/workFacts.ts
 +++ b/packages/ui/src/components/session/sidebar/sections/workFacts.ts
 @@ -65,6 +65,7 @@ type FactsContext = {
@@ -219,6 +264,22 @@ index bb6d56f6b..70da351d6 100644
      hasPr: worktree?.kind === 'pr' || topFacts.some((facts) => facts.hasChange),
      hasIssue: topFacts.some((facts) => facts.hasIssue),
      hasTrackerItem: topFacts.some((facts) => facts.hasTrackerItem),
+@@ -133,13 +134,13 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
+ 
+ export const buildInWorkAttention = (
+   ref: SidebarWorkRef,
+-  context: Pick<FactsContext, 'sessionById' | 'childrenMap'> & Pick<SidebarLiveFacts, 'activeIds' | 'blockingIds' | 'unreadIds'>,
++  context: Pick<FactsContext, 'sessionById' | 'childrenMap'> & Pick<SidebarLiveFacts, 'activeIds' | 'blockingIds' | 'unreadIds'> & { doneHintEnabled: boolean },
+ ): InWorkAttention => {
+   const { all, top } = collectWorkSessions(ref, context);
+   return {
+     needsAnswer: all.some((session) => context.blockingIds.has(session.id)),
+     running: all.some((session) => context.activeIds.has(session.id)),
+     unread: top.some((session) => context.unreadIds.has(session.id)),
+-    looksDone: top.some((session) => recordFacts(session).looksDone),
++    looksDone: context.doneHintEnabled && top.some((session) => recordFacts(session).looksDone),
+   };
+ };
 diff --git a/packages/ui/src/components/session/sidebar/sessions/useSessionRowWork.ts b/packages/ui/src/components/session/sidebar/sessions/useSessionRowWork.ts
 index 69dd838f1..3388ede01 100644
 --- a/packages/ui/src/components/session/sidebar/sessions/useSessionRowWork.ts
@@ -240,6 +301,51 @@ index 69dd838f1..3388ede01 100644
    const toggleWork = () => { void toggleSessionWork(session.id, sessionDirectory, workSessionsInWork, t); };
    return { canTrackWork, pinBlocksWork, isInWork, showDoneHint, toggleWork };
  }
+diff --git a/packages/ui/src/hooks/useInWorkOrder.test.tsx b/packages/ui/src/hooks/useInWorkOrder.test.tsx
+index e28f0d635..3a9a909d0 100644
+--- a/packages/ui/src/hooks/useInWorkOrder.test.tsx
++++ b/packages/ui/src/hooks/useInWorkOrder.test.tsx
+@@ -28,7 +28,7 @@ let page: ReturnType<typeof useInWorkPage>;
+ const shownKeysRef: React.RefObject<readonly string[]> = { current: [] };
+ 
+ const Harness = () => {
+-  order = useInWorkOrder({ enabled: true, sessionById, childrenMap, shownKeysRef, holdProjects: () => undefined });
++  order = useInWorkOrder({ enabled: true, doneHintEnabled: true, sessionById, childrenMap, shownKeysRef, holdProjects: () => undefined });
+   page = useInWorkPage();
+   return null;
+ };
+diff --git a/packages/ui/src/hooks/useInWorkOrder.ts b/packages/ui/src/hooks/useInWorkOrder.ts
+index 9db4d3efe..974f41012 100644
+--- a/packages/ui/src/hooks/useInWorkOrder.ts
++++ b/packages/ui/src/hooks/useInWorkOrder.ts
+@@ -61,13 +61,14 @@ const holdsFocus = (list: Element | null, away: EventTarget | null): boolean =>
+ 
+ type InWorkOrderInput = {
+   enabled: boolean;
++  doneHintEnabled: boolean;
+   sessionById: ReadonlyMap<string, Session>;
+   childrenMap: ReadonlyMap<string, readonly Session[]>;
+   shownKeysRef: React.RefObject<readonly string[]>;
+   holdProjects: (hold: boolean) => void;
+ };
+ 
+-export const useInWorkOrder = ({ enabled, sessionById, childrenMap, shownKeysRef, holdProjects }: InWorkOrderInput) => {
++export const useInWorkOrder = ({ enabled, doneHintEnabled, sessionById, childrenMap, shownKeysRef, holdProjects }: InWorkOrderInput) => {
+   const { activeIds, blockingIds, unreadIds } = useSidebarAttentionFacts(enabled);
+   const [heldOrder, setHeldOrder] = React.useState<readonly string[] | null>(null);
+   const holdRef = React.useRef<InWorkHold>(RELEASED_IN_WORK_HOLD);
+@@ -83,9 +84,9 @@ export const useInWorkOrder = ({ enabled, sessionById, childrenMap, shownKeysRef
+     }
+   }, [activeIds, apply, blockingIds, heldOrder, sessionById]);
+   const rank = React.useCallback((works: readonly SidebarWorkRef[]): SidebarWorkRef[] => {
+-    const context = { sessionById, childrenMap, activeIds, blockingIds, unreadIds };
++    const context = { sessionById, childrenMap, activeIds, blockingIds, unreadIds, doneHintEnabled };
+     return orderInWorkWorksByAttention(works, (ref) => buildInWorkAttention(ref, context));
+-  }, [activeIds, blockingIds, childrenMap, sessionById, unreadIds]);
++  }, [activeIds, blockingIds, childrenMap, doneHintEnabled, sessionById, unreadIds]);
+   const hold = React.useCallback((works: readonly SidebarWorkRef[]): readonly SidebarWorkRef[] => (
+     heldOrder ? holdOrder(works, heldOrder, (ref) => ref.key) : works
+   ), [heldOrder]);
 diff --git a/packages/ui/src/hooks/useTraySync.ts b/packages/ui/src/hooks/useTraySync.ts
 index 329a7a46d..7736822ba 100644
 --- a/packages/ui/src/hooks/useTraySync.ts
