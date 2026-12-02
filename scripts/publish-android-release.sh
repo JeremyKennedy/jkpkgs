@@ -23,8 +23,10 @@ if [[ ! -f "$apk" ]]; then
 fi
 
 fork=$(node -e '
-const lock = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).nodes.openchamber.locked;
-console.log(`${lock.ref.replace(/^refs\/tags\//, "")} (${lock.rev.slice(0, 10)})`);
+const node = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).nodes.openchamber;
+const tag = /\/archive\/(.+)\.tar\.gz$/.exec(node.original.url);
+if (!tag) throw new Error(`openchamber is not pinned to a fork tag archive: ${node.original.url}`);
+console.log(`${tag[1]} (${node.locked.rev.slice(0, 10)})`);
 ' "$repo_root/flake.lock")
 
 export VERSION="$version" SHA="$sha" TAG="$tag" FORK="$fork" ASSET="$asset"

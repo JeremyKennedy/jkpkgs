@@ -10,21 +10,23 @@ what jkpkgs does with the pin.
 
 ## The pin
 
-`flake.nix` declares the `openchamber` input as
-`git+https://git.jeremyk.net/jeremy/openchamber.git?ref=refs/tags/jk/v<release>-<n>&shallow=1`.
+`flake.nix` declares the `openchamber` input as the tag's archive,
+`https://git.jeremyk.net/jeremy/openchamber/archive/jk/v<release>-<n>.tar.gz`.
 The fork is public, so Buildbot, Cedar and every other consumer fetch it without
 credentials. A tag is never moved or deleted, so every lock that names one stays
 fetchable after the `jk` branch is rebased.
 
-To move it: change the `ref` to the new tag, run
+The archive, not a `git+https` input: Forgejo makes it with `git archive`, which
+applies `.gitattributes`, and every Nix unpacks a tarball the same way. Git
+inputs do not: Nix 2.34 on Navi leaves `packages/mobile/android/gradlew.bat`
+(`eol=crlf`) with LF endings and Lix on Cedar converts it, so the same commit
+locked to two NAR hashes and Cedar refused the lock.
+
+To move it: change the tag in the URL, run
 `nix flake lock --update-input openchamber`, and build `.#openchamber`. A hash
 mismatch on `bunDeps` means the tag changed `bun.lock`; put the reported hash in
 `hashes.json`. The `bun` pin in `hashes.json` follows the release's
 `packageManager`, and evaluation fails by name when they differ.
-
-Git's fetcher does not apply `.gitattributes`, so `packages/mobile/android/gradlew.bat`
-arrives with LF endings where GitHub's tarball had CRLF. Only a Windows Gradle
-build reads that file.
 
 dotman's jkpkgs refresh still registers openchamber as an upstream-tagged
 input (`TagRef: "v{version}"`). Until that registry entry changes, a new upstream
