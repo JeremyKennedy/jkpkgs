@@ -1,18 +1,8 @@
 dev:
     @echo "jkpkgs is a package-only repo. Use 'just check' or 'just build'."
 
-# Classify every OpenChamber patch against an upstream tag (run before a base bump)
-upstream tag="":
-    bash scripts/openchamber-upstream.sh --upstream "${OPENCHAMBER_UPSTREAM:-$HOME/dev/openchamber}" {{ if tag != "" { "--tag " + tag } else { "" } }}
-
-# What still needs to go upstream, grouped by intent (offline, no checkout needed)
-upstream-backlog:
-    bash scripts/openchamber-upstream.sh --backlog
-
 check:
     node packages/pi/patch-context-files.test.mjs
-    node scripts/assert-openchamber-ledger.mjs
-    node scripts/assert-openchamber-patch-overlap.mjs
     nix flake check --all-systems --no-build
     bash scripts/build-packages.sh --checks
 

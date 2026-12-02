@@ -11,8 +11,10 @@
     flake = false;
   };
   inputs.openchamber = {
-    # The release tag, so the jkpkgs refresh's TagRef rewrite can move it.
-    url = "github:openchamber/openchamber/v2.8.2";
+    # The build fork: an upstream release plus one commit per local change,
+    # pinned by its jk/v* tag (packages/openchamber/README.md). The fork is
+    # public, so every consumer fetches it without credentials.
+    url = "git+https://git.jeremyk.net/jeremy/openchamber.git?ref=refs/tags/jk/v2.8.2-2&shallow=1";
     flake = false;
   };
   inputs.rust-overlay = {
@@ -169,32 +171,18 @@
             assert !(self.packages.aarch64-linux ? dsh);
             assert !(self.packages ? "x86_64-darwin");
             pkgs.runCommand "dsh-platform-matrix" { } "touch $out";
-          # The OpenChamber queue's offline gates: every patch has a ledger
-          # record and a markers.json entry, and no patch rewrites another
-          # patch's lines without declaring it. They also run in `just check`;
-          # here they run in the build CI requires, so a missing markers entry
-          # fails the pull request instead of the release build after merge.
-          openchamber-queue =
-            pkgs.runCommand "openchamber-queue" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
-              mkdir -p work/packages
-              cp -r ${./scripts} work/scripts
-              cp -r ${./packages/openchamber} work/packages/openchamber
-              node work/scripts/assert-openchamber-ledger.mjs
-              node work/scripts/assert-openchamber-patch-overlap.mjs
-              touch $out
-            '';
-          # The patched tree must type-check, not only build. Vite does not
-          # type-check, so a patch that calls a helper it never imported still
+          # The fork's tree must type-check, not only build. Vite does not
+          # type-check, so a change that calls a helper it never imported still
           # builds green and throws at runtime (dictation-recovery shipped
           # exactly that, and every composer render failed until #475). This
-          # check runs the repository's own type-check on the same patched
-          # source and the same dependency tree the core builds from, so the
-          # failure lands on the pull request instead of on a user.
-          openchamber-queue-types =
+          # check runs the repository's own type-check on the same source and
+          # the same dependency tree the core builds from, so the failure lands
+          # on the pull request instead of on a user.
+          openchamber-types =
             let
               core = packages.openchamber.passthru.core;
             in
-            pkgs.runCommand "openchamber-queue-types" {
+            pkgs.runCommand "openchamber-types" {
               nativeBuildInputs = [
                 pkgs.bun
                 pkgs.nodejs
@@ -215,11 +203,11 @@
               bun run type-check
               touch $out
             '';
-          # Every client patch's marker is in the mobile bundle. The Android
-          # APK packages packages/mobile/dist, which upstream's
+          # Every client-visible change's marker is in the mobile bundle. The
+          # Android APK packages packages/mobile/dist, which upstream's
           # prepare-web-assets.mjs makes by copying the web build and serving
           # mobile.html as index.html; that web build is the one the core
-          # already runs, from the same patched tree and the same bunDeps. So
+          # already runs, from the same source and the same bunDeps. So
           # this check reuses the core's dist, runs upstream's own copy step
           # on it, and asserts the markers there: no Android SDK, nothing
           # rebuilt. It runs in buildbot/nix-build on every pull request,
@@ -231,13 +219,13 @@
             in
             pkgs.runCommand "openchamber-mobile-markers" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
               mkdir -p work/scripts work/packages/openchamber work/packages/web work/packages/mobile/scripts
-              cp ${./scripts/assert-patch-markers.sh} work/scripts/assert-patch-markers.sh
-              cp -r ${./packages/openchamber/patches} work/packages/openchamber/patches
+              cp ${./scripts/assert-openchamber-markers.sh} work/scripts/assert-openchamber-markers.sh
+              cp ${./packages/openchamber/markers.json} work/packages/openchamber/markers.json
               cp ${core.src}/packages/mobile/scripts/prepare-web-assets.mjs work/packages/mobile/scripts/
               cp -r --no-preserve=mode ${core}/lib/openchamber/packages/web/dist work/packages/web/dist
               node work/packages/mobile/scripts/prepare-web-assets.mjs
               test -f work/packages/mobile/dist/index.html
-              bash work/scripts/assert-patch-markers.sh work/packages/mobile/dist
+              bash work/scripts/assert-openchamber-markers.sh work/packages/mobile/dist
               touch $out
             '';
         in
@@ -246,7 +234,7 @@
         ) packages
         // extraTests
         // {
-          inherit dsh-platform-matrix openchamber-queue openchamber-queue-types openchamber-mobile-markers;
+          inherit dsh-platform-matrix openchamber-types openchamber-mobile-markers;
         }
       );
     };

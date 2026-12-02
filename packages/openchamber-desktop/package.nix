@@ -1,12 +1,8 @@
-# OpenChamber Desktop built from the same patched source and core as the
-# web package (packages/openchamber), with upstream's nix/gui.nix recipe and
-# nixpkgs' Electron, so the patch queue reaches the desktop UI and its
-# embedded server too.
-#
-# gui.nix and the files it reads through `self` (the electron package.json,
-# preload.mjs, icons) come from the unpatched input so evaluation never
-# builds the patched tree; a patch to those few files would not reach the
-# desktop. The bundled main process is built from the patched tree.
+# OpenChamber Desktop built from the same fork source and core as the web
+# package (packages/openchamber), with upstream's nix/gui.nix recipe and
+# nixpkgs' Electron, so the fork's changes reach the desktop UI and its
+# embedded server too. gui.nix and the files it reads through `self` (the
+# electron package.json, preload.mjs, icons) come from that same source.
 {
   lib,
   callPackage,
@@ -22,7 +18,7 @@ let
   # upstream's flake, so an upstream major bump fails evaluation by name
   # instead of shipping a desktop that crashes at startup.
   electronSpec =
-    (lib.importJSON "${source.upstream}/packages/electron/package.json").devDependencies.electron;
+    (lib.importJSON "${source.input}/packages/electron/package.json").devDependencies.electron;
   electronMajor = lib.versions.major (lib.removePrefix "^" electronSpec);
   electron =
     pkgs."electron_${electronMajor}"
@@ -31,16 +27,16 @@ let
   # Older bases pinned the bundled CLI in packages/electron/package.json and
   # gui.nix refused to build unless it matched; that pin is gone, so the
   # override below only applies where it still exists.
-  electronManifest = lib.importJSON "${source.upstream}/packages/electron/package.json";
+  electronManifest = lib.importJSON "${source.input}/packages/electron/package.json";
   cliPinCheck =
     if electronManifest ? opencodeCli
     then ''*"v${electronManifest.opencodeCli.version}"*) ;;''
     else null;
 
-  package = callPackage "${source.upstream}/nix/gui.nix" {
+  package = callPackage "${source.input}/nix/gui.nix" {
     inherit (source) bun version src;
     inherit electron;
-    self = source.upstream;
+    self = source.input;
     openchamberCore = openchamber.passthru.core;
     # The desktop launcher in dotfiles attaches to the managed OpenCode
     # server, so the bundled CLI is only a fallback. jkpkgs' opencode is

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Materialize the jkpkgs-patched OpenChamber source plus its bun dependency
+# Materialize the OpenChamber fork source jkpkgs pins plus its bun dependency
 # tree into a writable directory. The Android build needs both: the source
-# carries every local patch, and bunDeps is the fixed-output install that the
+# carries every local change, and bunDeps is the fixed-output install that the
 # web/desktop packages already use.
 #
 # Usage: prepare-android-tree.sh <outdir>

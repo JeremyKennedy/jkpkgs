@@ -1,15 +1,14 @@
-# Auto-build the patched OpenChamber Android app.
+# Auto-build the OpenChamber Android app from the jeremy/openchamber fork.
 #
-# The APK is built from jkpkgs' patched source (`openchamber.passthru.source.src`)
-# and its fixed-output dependency tree (`bunDeps`), never from an upstream
-# release. A patch that no longer applies fails `nix build` before anything is
-# published. The release is signed with the agenix-held key, so future builds
-# update the installed app in place.
+# The APK is built from the fork's pinned jk/v* tag
+# (`openchamber.passthru.source.src`) and its fixed-output dependency tree
+# (`bunDeps`), never from an upstream release. The release is signed with the
+# agenix-held key, so future builds update the installed app in place.
 #
 # Pull requests run the same build as a debug APK, without the signing secret,
-# so a patch that only breaks the Gradle/Capacitor side shows up on the PR.
+# so a change that only breaks the Gradle/Capacitor side shows up on the PR.
 # This job is path-filtered and not a required status. The merge gate for the
-# patch markers is the `openchamber-mobile-markers` flake check, which
+# bundle markers is the `openchamber-mobile-markers` flake check, which
 # buildbot/nix-build runs on every pull request. Release publishing stays on
 # `main` pushes.
 name: Android release
@@ -17,35 +16,33 @@ name: Android release
 on:
   push:
     branches: [main]
-    # Only what changes the app. The ledger, the README and the marker
-    # documentation live under packages/openchamber too, and a change to them
-    # builds a byte-identical APK for nobody.
+    # Only what changes the app. The README lives under packages/openchamber
+    # too, and a change to it builds a byte-identical APK for nobody.
     paths:
       - packages/openchamber/source.nix
       - packages/openchamber/package.nix
       - packages/openchamber/hashes.json
-      - packages/openchamber/patches/**
+      - packages/openchamber/markers.json
       - flake.lock
       - flake.nix
       - .forgejo/workflows/android-release.yaml
-      - scripts/assert-patch-markers.sh
+      - scripts/assert-openchamber-markers.sh
       - scripts/build-android.sh
       - scripts/prepare-android-tree.sh
       - scripts/publish-android-release.sh
   pull_request:
     branches: [main]
-    # Only what changes the app. The ledger, the README and the marker
-    # documentation live under packages/openchamber too, and a change to them
-    # builds a byte-identical APK for nobody.
+    # Only what changes the app. The README lives under packages/openchamber
+    # too, and a change to it builds a byte-identical APK for nobody.
     paths:
       - packages/openchamber/source.nix
       - packages/openchamber/package.nix
       - packages/openchamber/hashes.json
-      - packages/openchamber/patches/**
+      - packages/openchamber/markers.json
       - flake.lock
       - flake.nix
       - .forgejo/workflows/android-release.yaml
-      - scripts/assert-patch-markers.sh
+      - scripts/assert-openchamber-markers.sh
       - scripts/build-android.sh
       - scripts/prepare-android-tree.sh
       - scripts/publish-android-release.sh
@@ -96,7 +93,7 @@ jobs:
           git log --oneline -1
           test -f flake.nix
 
-      - name: Prepare patched tree
+      - name: Prepare source tree
         run: |
           set -eu
           build_dir="${RUNNER_TEMP}/openchamber-android"
@@ -149,7 +146,7 @@ jobs:
           git log --oneline -1
           test -f flake.nix
 
-      - name: Prepare patched tree
+      - name: Prepare source tree
         run: |
           set -eu
           build_dir="${RUNNER_TEMP}/openchamber-android-smoke"
