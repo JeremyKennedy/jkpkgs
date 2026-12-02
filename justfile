@@ -3,6 +3,7 @@ dev:
 
 check:
     node packages/pi/patch-context-files.test.mjs
+    node scripts/assert-openchamber-marker-coverage.mjs
     nix flake check --all-systems --no-build
     bash scripts/build-packages.sh --checks
 
