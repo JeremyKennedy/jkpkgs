@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Capacitor Android app from the patched tree prepared by
+# Build the Capacitor Android app from the fork tree prepared by
 # prepare-android-tree.sh. Run this inside `nix develop .#android`, from the
 # prepared tree root.
 #
@@ -57,20 +57,18 @@ echo "OpenChamber Android $mode build: versionName=$version versionCode=$code"
 bun run --cwd packages/sdk build
 
 # Web build + mobile assets + Capacitor sync. This is the same pipeline as a
-# manual build; the only difference is the patched source it starts from.
+# manual build; the only difference is the fork source it starts from.
 bun run --cwd packages/mobile sync
 
-# Belt-and-suspenders for the patch queue: applyPatches already fails when a
-# patch does not apply, but the markers prove the patched UI reached the
-# bundle that Capacitor packages into the APK. markers.json classifies every
-# patch, so this also fails when a new patch is added without a marker.
-bash "$script_dir/assert-patch-markers.sh" packages/mobile/dist
+# The markers prove the fork's client changes reached the bundle that
+# Capacitor packages into the APK, not a stale dist.
+bash "$script_dir/assert-openchamber-markers.sh" packages/mobile/dist
 
 # AGP downloads a dynamically linked aapt2 from Maven, whose ELF interpreter is
 # /lib64/ld-linux-x86-64.so.2. NixOS provides that through nix-ld; the Forgejo
 # runner container does not, so the daemon dies with "Daemon startup failed".
 # Use the SDK's aapt2 (autoPatchelf'd against the Nix store) instead. It is
-# passed as a project property so the patched upstream tree stays unmodified.
+# passed as a project property so the source tree stays unmodified.
 # v2.7.1 compiles against SDK 37, which build-tools 35 cannot process: its
 # aapt2 silently emits an APK with no AndroidManifest.xml. Use the newest
 # build-tools the SDK composition provides.

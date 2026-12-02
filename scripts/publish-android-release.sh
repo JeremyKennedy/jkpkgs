@@ -22,17 +22,19 @@ if [[ ! -f "$apk" ]]; then
   exit 1
 fi
 
-patches=$(cd "$repo_root" && printf '%s\n' packages/openchamber/patches/*.patch |
-  sed 's|packages/openchamber/patches/||' | paste -sd ', ' -)
+fork=$(node -e '
+const lock = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).nodes.openchamber.locked;
+console.log(`${lock.ref.replace(/^refs\/tags\//, "")} (${lock.rev.slice(0, 10)})`);
+' "$repo_root/flake.lock")
 
-export VERSION="$version" SHA="$sha" TAG="$tag" PATCHES="$patches" ASSET="$asset"
+export VERSION="$version" SHA="$sha" TAG="$tag" FORK="$fork" ASSET="$asset"
 
 payload=$(node -e '
 const body = [
-  `Patched Android build of OpenChamber ${process.env.VERSION}.`,
+  `Android build of OpenChamber ${process.env.VERSION} from the jeremy/openchamber fork.`,
   ``,
   `Source: jkpkgs ${process.env.SHA}.`,
-  `Patches: ${process.env.PATCHES}.`,
+  `Fork tag: ${process.env.FORK}.`,
   ``,
   `First install: uninstall com.openchamber.app once (the upstream APK uses a`,
   `different signing key), then install this APK and pair the device again.`,
@@ -41,7 +43,7 @@ const body = [
 console.log(JSON.stringify({
   tag_name: process.env.TAG,
   target_commitish: process.env.GITHUB_SHA,
-  name: `OpenChamber ${process.env.VERSION} (patched Android build ${process.env.GITHUB_RUN_NUMBER})`,
+  name: `OpenChamber ${process.env.VERSION} (jk Android build ${process.env.GITHUB_RUN_NUMBER})`,
   body,
   draft: false,
   prerelease: false,

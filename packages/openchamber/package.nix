@@ -25,9 +25,7 @@
 # The build mirrors upstream's nix/package.nix (itself their Docker recipe):
 # a bun install of the whole workspace, the sdk and web builds, and a bun
 # runtime over that tree. jkpkgs owns the recipe rather than importing
-# upstream's because the dependency step differs (see bunDeps) and because
-# importing a recipe out of the patched tree would make evaluation depend
-# on building it.
+# upstream's because the dependency step differs (see bunDeps).
 let
   source = callPackage ./source.nix { inherit openchamberSource; };
   inherit (source) bun version src;

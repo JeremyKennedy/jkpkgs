@@ -53,24 +53,19 @@ host deployment remain a separate, manual workflow.
 ## Openchamber source lifecycle
 
 `openchamber` and `openchamber-desktop` build from the `openchamber` flake
-input pinned to an upstream release tag, with the local patch queue under
-`packages/openchamber/patches/`. Upstream v2.7.0 absorbed the last two
-patch-queue behaviours that tracked its refactors: #6137 polls an open file
-by the path on screen (retiring `symlink-file-refresh.patch`), and #6275
-settles a session move's idle check through `readSessionsLiveActivity`
-(retiring `move-idle-coverage.patch`). What remains local is the Command
-Code quota provider (upstream removed it in 1.21.0), the violet
-pending-question indicator, the wider chat column, and the Gitea/Forgejo
-across-repository reference picker.
+input, pinned to a `jk/v<release>-<n>` tag of the fork `jeremy/openchamber`
+on this Forgejo: the upstream release plus one commit per local change. The
+fork's `jk/ledger.mjs` lists those changes and where each is going upstream;
+`packages/openchamber/README.md` covers the pin and its checks.
 
 ## Android app
 
-The Capacitor Android app is built from the same patched source as the web
+The Capacitor Android app is built from the same fork source as the web
 and desktop packages. `.forgejo/workflows/android-release.yaml` runs on a
-push that changes the patch queue or the source pin, materializes
+push that changes the source pin or the build scripts, materializes
 `openchamber.passthru.source.src` plus `bunDeps`, builds a signed release APK
-in the `android` devShell, verifies the purple-question marker and the
-signature, and publishes the APK as a versioned Forgejo release.
+in the `android` devShell, verifies the bundle markers and the signature, and
+publishes the APK as a versioned Forgejo release.
 
 Install on the phone with `dotman deploy phone openchamber`. It builds from
 this checkout, discovers the device over wireless ADB, and picks a version
