@@ -41,9 +41,15 @@ run: a release is a rebase on the fork, never a lock bump here.
   throws at runtime; this check catches that on the pull request.
 - `checks.<system>.openchamber-mobile-markers` runs upstream's
   `prepare-web-assets.mjs` on the core's web build and greps the result for every
-  string in `markers.json` (`scripts/assert-openchamber-markers.sh`). A change that
-  adds something a user sees gets an entry, keyed by its commit slug. The Android
-  build runs the same script on the real APK tree.
+  string in `markers.json` (`scripts/assert-openchamber-markers.sh`). Every change
+  on the tag has an entry, keyed by its commit slug: `client` with the strings its
+  built code contains, or `server`, `desktop`, `logic` or `tooling` with `why` it
+  has none. The Android build runs the same script on the real APK tree.
+- `scripts/assert-openchamber-marker-coverage.mjs`, run by `just check`, fails
+  when a change on the pinned tag has no `markers.json` entry or an entry names
+  no change on it. The tag's archive carries no history, so this reads the
+  commits from the fork (a shallow fetch of only the commits above the release)
+  and cannot run in the flake checks' sandbox.
 - The package's own tests (`--help`, a foreground serve that answers 200) run as
   `checks.<system>.openchamber`.
 

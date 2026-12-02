@@ -8,8 +8,13 @@
 # per change on purpose: one marker for the whole build goes vacuous whenever
 # upstream absorbs that change and proves nothing about the rest.
 #
-# packages/openchamber/markers.json lists, per change slug, strings its built
-# client code contains. Changes without a user-visible string have no entry.
+# packages/openchamber/markers.json classifies every change on the tag by its
+# commit slug: client changes name strings their built client code contains,
+# and the other scopes (server, desktop, logic, tooling) say why they have
+# none. This script checks the manifest's shape and greps the client markers;
+# scripts/assert-openchamber-marker-coverage.mjs checks that every change on
+# the pinned tag has an entry, which needs the fork's history and so runs in
+# `just check`, outside the sandbox.
 #
 # Usage: assert-openchamber-markers.sh <dist-dir>
 set -euo pipefail
@@ -27,8 +32,9 @@ if [[ ! -f "$markers" ]]; then
   exit 1
 fi
 
-# Shape of the manifest: every entry names a change and at least one marker,
-# and no change is listed twice.
+# Shape of the manifest: every entry names a change and a scope, a client
+# entry has at least one marker, any other entry says why it has none, and no
+# change is listed twice.
 node - "$markers" <<'EOF'
 const fs = require('fs');
 const manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -45,9 +51,23 @@ for (const entry of manifest.changes ?? []) {
     failed = true;
   }
   seen.add(entry.change);
-  if (!Array.isArray(entry.markers) || !entry.markers.length || entry.markers.some((m) => typeof m !== 'string' || !m)) {
-    console.error(`error: ${entry.change} has no markers`);
+  if (!['client', 'server', 'desktop', 'logic', 'tooling'].includes(entry.scope)) {
+    console.error(`error: ${entry.change} has an invalid scope: ${entry.scope}`);
     failed = true;
+  } else if (entry.scope === 'client') {
+    if (!Array.isArray(entry.markers) || !entry.markers.length || entry.markers.some((m) => typeof m !== 'string' || !m)) {
+      console.error(`error: ${entry.change} is client scope but has no markers`);
+      failed = true;
+    }
+  } else {
+    if (entry.markers !== undefined) {
+      console.error(`error: ${entry.change} is ${entry.scope} scope, so its markers would never be checked; make it client or drop them`);
+      failed = true;
+    }
+    if (typeof entry.why !== 'string' || !entry.why) {
+      console.error(`error: ${entry.change} is ${entry.scope} scope but does not say why it has no marker`);
+      failed = true;
+    }
   }
 }
 if (!seen.size) {
@@ -66,6 +86,7 @@ while IFS=$'\t' read -r change marker; do
 done < <(node -e '
 const manifest = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 for (const entry of manifest.changes) {
+  if (entry.scope !== "client") continue;
   for (const marker of entry.markers) process.stdout.write(`${entry.change}\t${marker}\n`);
 }
 ' "$markers")
