@@ -1,0 +1,236 @@
+From b6ccc03572ebe033ffa354ce29f5852692514e0a Mon Sep 17 00:00:00 2001
+From: Jeremy Kennedy <me@jeremyk.net>
+Date: Fri, 4 Dec 2026 11:20:45 -0500
+Subject: [PATCH] fingerprint: recover the session after reader or fprintd
+ errors
+
+After a long suspend some readers fail the first transfer on the claim
+hyprlock kept across sleep (fprintd: "transfer timed out"), which reaches
+hyprlock as verify-unknown-error. hyprlock then disabled fingerprint auth
+for the rest of the lock, so the password was the only way back in. A
+reader that re-enumerates, or fprintd restarting, ends the same way via
+verify-disconnected or a failed Claim/VerifyStart.
+
+Treat those as recoverable: after a delay, stop verifying, release the
+device, drop the proxy, look the default device up again, claim it and
+verify. A new claim reopens the reader, which drivers reset on open, and a
+fresh GetDefaultDevice follows a new device path. Attempts back off
+(1 s, 2 s, 4 s) and stop after three; a scan the reader answers, or a
+wake from sleep, starts the count over. NoEnrolledPrints and
+PermissionDenied are not retried.
+
+The claim is still kept across sleep. Releasing it on PrepareForSleep(true)
+races fprintd, which suspends the reader as soon as the signal arrives:
+libfprint refuses to close a suspended device (busy), fprintd drops the
+claim anyway, and the device stays open in libfprint, so every later Claim
+fails. The recovery delay lets fprintd finish resuming before the release.
+
+Backport to v0.9.7 of the fingerprint-recovery branch (no AlreadyInUse claim retry on this base; a failed Claim goes through the same recovery). Builds on the approaches in #1045, #1049 and #1098.
+---
+ src/auth/Fingerprint.cpp         | 62 +++++++++++++++++++++++++++++---
+ src/auth/Fingerprint.hpp         | 15 +++++---
+ src/auth/FingerprintRecovery.hpp | 34 ++++++++++++++++++
+ 3 files changed, 102 insertions(+), 9 deletions(-)
+ create mode 100644 src/auth/FingerprintRecovery.hpp
+
+diff --git a/src/auth/Fingerprint.cpp b/src/auth/Fingerprint.cpp
+index 9e26dad..1e9f512 100644
+--- a/src/auth/Fingerprint.cpp
++++ b/src/auth/Fingerprint.cpp
+@@ -99,7 +99,11 @@ void CFingerprint::init() {
+             return;
+         Log::logger->log(Log::INFO, "fprint: PrepareForSleep (start: {})", start);
+         m_sDBUSState.sleeping = start;
+-        if (!m_sDBUSState.sleeping && !m_sDBUSState.verifying)
++        if (m_sDBUSState.sleeping)
++            return;
++
++        m_sDBUSState.recovery.reset();
++        if (!m_sDBUSState.verifying)
+             startVerify();
+     });
+ }
+@@ -182,6 +186,10 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
+         Log::logger->log(Log::INFO, "fprint: device suspended");
+         return;
+     }
++    // Any status other than an error means the reader is answering.
++    if (matchResult != MATCH_INVALID && matchResult != MATCH_UNKNOWN_ERROR && matchResult != MATCH_DISCONNECTED)
++        m_sDBUSState.recovery.reset();
++
+     switch (matchResult) {
+         case MATCH_INVALID: Log::logger->log(Log::WARN, "fprint: unknown status: {}", result); break;
+         case MATCH_NO_MATCH:
+@@ -197,6 +205,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
+             break;
+         case MATCH_UNKNOWN_ERROR:
+             stopVerify();
++            if (scheduleRecovery(result))
++                return;
+             m_sFailureReason = "Fingerprint auth disabled (unknown error)";
+             break;
+         case MATCH_MATCHED:
+@@ -221,6 +231,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
+             m_sPrompt = "Remove your finger and try again";
+             break;
+         case MATCH_DISCONNECTED:
++            if (scheduleRecovery(result))
++                return;
+             m_sFailureReason   = "Fingerprint device disconnected";
+             m_sDBUSState.abort = true;
+             break;
+@@ -238,9 +250,10 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
+ void CFingerprint::claimDevice() {
+     const auto currentUser = ""; // Empty string means use the caller's id.
+     m_sDBUSState.device->callMethodAsync("Claim").onInterface(DEVICE).withArguments(currentUser).uponReplyInvoke([this](std::optional<sdbus::Error> e) {
+-        if (e)
++        if (e) {
+             Log::logger->log(Log::WARN, "fprint: could not claim device, {}", e->what());
+-        else {
++            scheduleRecovery("could not claim device");
++        } else {
+             Log::logger->log(Log::INFO, "fprint: claimed device");
+             startVerify();
+         }
+@@ -250,8 +263,12 @@ void CFingerprint::claimDevice() {
+ void CFingerprint::startVerify(bool isRetry) {
+     m_sDBUSState.verifying = true;
+     if (!m_sDBUSState.device) {
+-        if (!createDeviceProxy())
++        if (!createDeviceProxy()) {
++            // The reader can be briefly missing right after resume while it re-enumerates.
++            m_sDBUSState.verifying = false;
++            scheduleRecovery("no fingerprint device");
+             return;
++        }
+ 
+         claimDevice();
+         return;
+@@ -260,6 +277,10 @@ void CFingerprint::startVerify(bool isRetry) {
+     m_sDBUSState.device->callMethodAsync("VerifyStart").onInterface(DEVICE).withArguments(finger).uponReplyInvoke([this, isRetry](std::optional<sdbus::Error> e) {
+         if (e) {
+             Log::logger->log(Log::WARN, "fprint: could not start verifying, {}", e->what());
++            // Nothing to recover from when no finger is enrolled or polkit says no.
++            const auto NAME = e->getName();
++            if (NAME != "net.reactivated.Fprint.Error.NoEnrolledPrints" && NAME != "net.reactivated.Fprint.Error.PermissionDenied" && scheduleRecovery("could not start verifying"))
++                return;
+             if (isRetry)
+                 m_sFailureReason = "Fingerprint auth disabled (failed to restart)";
+ 
+@@ -304,3 +325,36 @@ bool CFingerprint::releaseDevice() {
+     Log::logger->log(Log::INFO, "fprint: released device");
+     return true;
+ }
++
++// Rebuild the session after the reader or fprintd failed: drop the claim and the
++// device object, then look the device up and claim it again. A new claim reopens
++// the reader (drivers reset it on open), and GetDefaultDevice finds it under a new
++// path if it re-enumerated or fprintd restarted. The delay lets fprintd finish
++// resuming the reader first; it refuses to close a suspended one.
++bool CFingerprint::scheduleRecovery(const std::string& reason) {
++    if (m_sDBUSState.recovering)
++        return true;
++
++    const auto DELAY = m_sDBUSState.recovery.next();
++    if (!DELAY) {
++        Log::logger->log(Log::WARN, "fprint: {}, giving up after {} recovery attempts", reason, CFingerprintRecovery::MAX_ATTEMPTS);
++        return false;
++    }
++
++    Log::logger->log(Log::INFO, "fprint: {}, recovering in {}ms (attempt {}/{})", reason, DELAY->count(), m_sDBUSState.recovery.attempts(), CFingerprintRecovery::MAX_ATTEMPTS);
++    m_sDBUSState.recovering = true;
++    g_pHyprlock->addTimer(*DELAY, [](ASP<CTimer> self, void* data) { ((CFingerprint*)data)->recover(); }, this);
++    return true;
++}
++
++void CFingerprint::recover() {
++    m_sDBUSState.recovering = false;
++
++    // Unlocked meanwhile, or asleep again (the wake restarts verification).
++    if (g_pHyprlock->isFadingOutOrTerminating() || m_sDBUSState.sleeping)
++        return;
++
++    stopVerify();
++    releaseDevice();
++    startVerify();
++}
+diff --git a/src/auth/Fingerprint.hpp b/src/auth/Fingerprint.hpp
+index e6fd94c..c118394 100644
+--- a/src/auth/Fingerprint.hpp
++++ b/src/auth/Fingerprint.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "Auth.hpp"
++#include "FingerprintRecovery.hpp"
+ 
+ #include <memory>
+ #include <optional>
+@@ -26,11 +27,13 @@ class CFingerprint : public IAuthImplementation {
+     struct SDBUSState {
+         std::unique_ptr<sdbus::IProxy> device;
+ 
+-        bool                           abort     = false;
+-        bool                           done      = false;
+-        int                            retries   = 0;
+-        bool                           sleeping  = false;
+-        bool                           verifying = false;
++        bool                           abort      = false;
++        bool                           done       = false;
++        int                            retries    = 0;
++        bool                           sleeping   = false;
++        bool                           verifying  = false;
++        bool                           recovering = false;
++        CFingerprintRecovery           recovery;
+     } m_sDBUSState;
+ 
+     std::string m_sFingerprintReady;
+@@ -42,6 +45,8 @@ class CFingerprint : public IAuthImplementation {
+     void        handleVerifyStatus(const std::string& result, const bool done);
+ 
+     bool        createDeviceProxy();
++    bool        scheduleRecovery(const std::string& reason);
++    void        recover();
+     void        claimDevice();
+     void        startVerify(bool isRetry = false);
+     bool        stopVerify();
+diff --git a/src/auth/FingerprintRecovery.hpp b/src/auth/FingerprintRecovery.hpp
+new file mode 100644
+index 0000000..966de68
+--- /dev/null
++++ b/src/auth/FingerprintRecovery.hpp
+@@ -0,0 +1,34 @@
++#pragma once
++
++#include <chrono>
++#include <optional>
++
++// How often, and after how long, the fingerprint session is rebuilt after the
++// reader or fprintd fails while locked: a transfer that times out after resume,
++// a reader that re-enumerated, fprintd restarting. Free of D-Bus so it can be
++// tested on its own.
++class CFingerprintRecovery {
++  public:
++    static constexpr int                       MAX_ATTEMPTS = 3;
++    static constexpr std::chrono::milliseconds BASE_DELAY{1000};
++
++    // The delay before the next attempt (1 s, 2 s, 4 s), or nullopt once the attempts are used up.
++    std::optional<std::chrono::milliseconds> next() {
++        if (m_attempts >= MAX_ATTEMPTS)
++            return std::nullopt;
++
++        return BASE_DELAY * (1 << m_attempts++);
++    }
++
++    // The reader answered a scan, or the system woke up: a later failure starts over.
++    void reset() {
++        m_attempts = 0;
++    }
++
++    int attempts() const {
++        return m_attempts;
++    }
++
++  private:
++    int m_attempts = 0;
++};

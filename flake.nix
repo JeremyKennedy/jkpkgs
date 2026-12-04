@@ -10,6 +10,12 @@
     url = "github:AVGVSTVS96/herdr-drovr?ref=main";
     flake = false;
   };
+  inputs.hyprlock = {
+    # Upstream release tag; dotman's updater rewrites the tag (TagRef) and
+    # the patch queue in packages/hyprlock must still apply and build.
+    url = "github:hyprwm/hyprlock/v0.9.7";
+    flake = false;
+  };
   inputs.openchamber = {
     # The build fork: an upstream release plus one commit per local change,
     # pinned by its jk/v* tag's archive (packages/openchamber/README.md). The
@@ -23,7 +29,7 @@
   };
 
   outputs =
-    { self, nixpkgs, herdr, drovr, openchamber, rust-overlay }:
+    { self, nixpkgs, herdr, drovr, hyprlock, openchamber, rust-overlay }:
     let
       # Nixpkgs 26.11 dropped x86_64-darwin; retain its package asset hashes
       # for older consumers but do not evaluate that unsupported system here.
@@ -80,6 +86,10 @@
           };
         }
         // pkgs.lib.optionalAttrs (pkgs.lib.elem system [ "x86_64-linux" "aarch64-linux" ]) {
+          # A Wayland screen locker: Linux only.
+          hyprlock = pkgs.callPackage ./packages/hyprlock/package.nix {
+            hyprlockSource = hyprlock;
+          };
           # Upstream ships Linux-only release binaries.
           computer-use-linux = pkgs.callPackage ./packages/computer-use-linux/package.nix { };
           agent-workspace-linux = pkgs.callPackage ./packages/agent-workspace-linux/package.nix { };
