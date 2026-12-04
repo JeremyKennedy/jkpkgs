@@ -60,11 +60,12 @@ patched build plus its install check (the fingerprint recovery unit test)
 must pass before a PR is proposed.
 
 `forgejo:jeremy/hyprlock` is a custody mirror only, as for herdr-drovr:
-`upstream` is hyprwm's `main`, `fingerprint-recovery` is upstream plus the
-change as it would go upstream, and `jk/v<version>` is the release tag plus
-its backport, which the patch file is generated from. Nothing builds from
-the mirror. Change the branches there first, regenerate the patch here, and
-compare the two before pushing either.
+`upstream` is hyprwm's `main` (a weekly Forgejo Action force-syncs it),
+`main` and `fingerprint-recovery` are upstream plus the change as it would go
+upstream (`main` also carries the sync workflow), and `jk/v<version>` is the
+release tag plus its backport, which the patch file is generated from.
+Nothing builds from the mirror. Change the branches there first, regenerate
+the patch here, and compare the two before pushing either.
 
 ## Openchamber source lifecycle
 
