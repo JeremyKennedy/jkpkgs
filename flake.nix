@@ -14,7 +14,7 @@
     # The build fork: an upstream release plus one commit per local change,
     # pinned by its jk/v* tag's archive (packages/openchamber/README.md). The
     # fork is public, so every consumer fetches it without credentials.
-    url = "https://git.jeremyk.net/jeremy/openchamber/archive/jk/v2.8.2-8.tar.gz";
+    url = "https://git.jeremyk.net/jeremy/openchamber/archive/jk/v2.8.2-9.tar.gz";
     flake = false;
   };
   inputs.rust-overlay = {
