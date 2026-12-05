@@ -1,0 +1,34 @@
+From f9a826aee79d4f491c9c32ee243fcfe08afa4b28 Mon Sep 17 00:00:00 2001
+From: Jeremy Kennedy <me@jeremyk.net>
+Date: Sat, 5 Dec 2026 09:06:43 -0500
+Subject: [PATCH] background: keep the alpha of scaled, blurred or transformed
+ images
+
+CBackground::renderToFB allocated its framebuffer with the default
+DRM_FORMAT_XRGB2101010, which keeps ten bits per colour channel but only
+two of alpha. Any background that goes through it (blur_passes > 0, an
+image whose size differs from the viewport, a monitor transform) came out
+with four alpha levels, so a translucent image with an alpha gradient,
+such as an overlay above the screenshot, showed hard bands. An image at
+the output's exact size without blur skipped the framebuffer and kept its
+alpha.
+
+Allocate it as RGBA16F, like the image, shape and shadow framebuffers.
+The cost is twice the memory per background framebuffer.
+---
+ src/renderer/widgets/Background.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/renderer/widgets/Background.cpp b/src/renderer/widgets/Background.cpp
+index 3b921e7..e35762b 100644
+--- a/src/renderer/widgets/Background.cpp
++++ b/src/renderer/widgets/Background.cpp
+@@ -204,7 +204,7 @@ void CBackground::renderToFB(const CTexture& tex, CFramebuffer& fb, int passes,
+     const auto TEXBOX = getScaledBoxForTextureSize(size, viewport);
+ 
+     if (!fb.isAllocated())
+-        fb.alloc(viewport.x, viewport.y); // TODO 10 bit
++        fb.alloc(viewport.x, viewport.y, true);
+ 
+     fb.bind();
+ 

@@ -1,0 +1,118 @@
+From 683dcda3572752ad2d683f36e4dbaa76e2138d4b Mon Sep 17 00:00:00 2001
+From: Jeremy Kennedy <me@jeremyk.net>
+Date: Sat, 5 Dec 2026 09:06:43 -0500
+Subject: [PATCH] auth/widgets: keep passwd lookups off the first lock frame
+
+The session only counts as locked once a lock frame is on every output,
+and on main that first frame still waited on two getpwuid calls on the
+main thread: CPam's constructor (run right after the lock request since
+#1091) and IWidget::formatString, which looked the user up for every
+label and input-field text, used or not, on every timer tick. With slow
+NSS (a caching daemon whose workers are stuck on host lookups after the
+network went away at suspend, offline LDAP) the frame waited out the
+stall, the idle daemon's sleep inhibitor ran out, and the machine
+suspended without a lock frame, so the desktop showed on wake.
+
+Look the username up on the PAM thread, which is the only reader of
+m_username, with getpwuid_r since it no longer runs on the main thread
+alongside the labels' getpwuid. formatString only looks the user up when
+the text contains $USER or $DESC; a $DESC label still waits for its own
+first lookup, which the text needs.
+
+Backport to v0.9.7 of the lock-frame-fixes branch. This release still creates
+CAuth before the lock request (#1091 is not in it), so here the constructor's
+lookup delayed the lock request itself; moving it to the PAM thread fixes both.
+---
+ src/auth/Pam.cpp                 |  6 ++++--
+ src/helpers/MiscFunctions.cpp    | 14 ++++++++++----
+ src/renderer/widgets/IWidget.cpp | 12 ++++++++++--
+ 3 files changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/src/auth/Pam.cpp b/src/auth/Pam.cpp
+index 9cd16c9..d17490a 100644
+--- a/src/auth/Pam.cpp
++++ b/src/auth/Pam.cpp
+@@ -85,8 +85,6 @@ CPam::CPam() {
+         m_sPamModule = "su";
+     }
+ 
+-    m_username = getUsernameForCurrentUid();
+-
+     m_sConversationState.waitForInput = [this]() { this->waitForInput(); };
+ }
+ 
+@@ -96,6 +94,10 @@ CPam::~CPam() {
+ 
+ void CPam::init() {
+     m_thread = std::thread([this]() {
++        // Look the user up here, not on the main thread: getpwuid can block on NSS (nscd, LDAP, ...),
++        // and the main thread has to render the first lock frame before the compositor reports the session as locked.
++        m_username = getUsernameForCurrentUid();
++
+         while (true) {
+             resetConversation();
+ 
+diff --git a/src/helpers/MiscFunctions.cpp b/src/helpers/MiscFunctions.cpp
+index 8bd70f4..25fd1b5 100644
+--- a/src/helpers/MiscFunctions.cpp
++++ b/src/helpers/MiscFunctions.cpp
+@@ -9,6 +9,7 @@
+ #include <hyprutils/string/String.hpp>
+ #include <pwd.h>
+ #include <unistd.h>
++#include <vector>
+ 
+ using namespace Hyprutils::String;
+ using namespace Hyprutils::OS;
+@@ -162,10 +163,15 @@ void spawnAsync(const std::string& cmd) {
+ }
+ 
+ std::string getUsernameForCurrentUid() {
+-    const uid_t UID         = getuid();
+-    auto        uidPassword = getpwuid(UID);
+-    if (!uidPassword || !uidPassword->pw_name) {
+-        Log::logger->log(Log::ERR, "Failed to get username for uid {} (getpwuid)", UID);
++    // getpwuid_r, because this runs on the PAM thread while labels may call getpwuid on the main thread.
++    const uid_t       UID    = getuid();
++    const long        BUFMAX = sysconf(_SC_GETPW_R_SIZE_MAX);
++    std::vector<char> buf(BUFMAX > 0 ? BUFMAX : 16384);
++    passwd            pwd         = {};
++    passwd*           uidPassword = nullptr;
++
++    if (getpwuid_r(UID, &pwd, buf.data(), buf.size(), &uidPassword) != 0 || !uidPassword || !uidPassword->pw_name) {
++        Log::logger->log(Log::ERR, "Failed to get username for uid {} (getpwuid_r)", UID);
+         return "";
+     }
+ 
+diff --git a/src/renderer/widgets/IWidget.cpp b/src/renderer/widgets/IWidget.cpp
+index 45a9c08..05918d3 100644
+--- a/src/renderer/widgets/IWidget.cpp
++++ b/src/renderer/widgets/IWidget.cpp
+@@ -183,7 +183,11 @@ static std::string getTime12h() {
+         (HRS < 12 ? " AM" : " PM");
+ }
+ 
+-IWidget::SFormatResult IWidget::formatString(std::string in) {
++static void replaceUserInfo(std::string& in) {
++    // Only look the user up when the text asks for it. getpwuid can block on NSS (nscd, LDAP, ...),
++    // and labels are formatted on the main thread, for the first lock frame and on every timer update.
++    if (!in.contains("$DESC") && !in.contains("$USER"))
++        return;
+ 
+     auto  uidPassword = getpwuid(getuid());
+     char* username    = uidPassword ? uidPassword->pw_name : nullptr;
+@@ -195,9 +199,13 @@ IWidget::SFormatResult IWidget::formatString(std::string in) {
+     if (!user_gecos)
+         Log::logger->log(Log::WARN, "Error in formatString, user_gecos null. Errno: ", errno);
+ 
+-    IWidget::SFormatResult result;
+     replaceInString(in, "$DESC", std::string{user_gecos ? user_gecos : ""});
+     replaceInString(in, "$USER", std::string{username ? username : ""});
++}
++
++IWidget::SFormatResult IWidget::formatString(std::string in) {
++    IWidget::SFormatResult result;
++    replaceUserInfo(in);
+     replaceInString(in, "<br/>", std::string{"\n"});
+ 
+     if (in.contains("$TIME12")) {
