@@ -3,7 +3,7 @@
 Built from the fork `jeremy/openchamber` on Forgejo
 (`https://git.jeremyk.net/jeremy/openchamber`), pinned to a `jk/v<release>-<n>`
 tag: an upstream release plus one commit per local change. The fork's
-`openchamber-fork-workflow` skill (`.agents/skills/openchamber-fork-workflow/SKILL.md`
+`openchamber-local-patches` skill (`.agents/skills/openchamber-local-patches/SKILL.md`
 on its `jk` branch) is the procedure for a change, a review fix, a tag cut, a
 release rebase, retiring a change and an upstream pull request. This file covers
 what jkpkgs does with the pin.
