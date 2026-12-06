@@ -16,6 +16,12 @@
     url = "github:hyprwm/hyprlock/v0.9.7";
     flake = false;
   };
+  inputs.hyprshell = {
+    # 4.11 alpha: live window previews are not in 4.10.x. The click-to-focus
+    # patch is queued upstream; frozen in dotman's registry until 4.11 ships.
+    url = "github:h3rmt/hyprshell/v4.11.0-alpha.2";
+    flake = false;
+  };
   inputs.openchamber = {
     # The build fork: an upstream release plus one commit per local change,
     # pinned by its jk/v* tag's archive (packages/openchamber/README.md). The
@@ -29,7 +35,7 @@
   };
 
   outputs =
-    { self, nixpkgs, herdr, drovr, hyprlock, openchamber, rust-overlay }:
+    { self, nixpkgs, herdr, drovr, hyprlock, hyprshell, openchamber, rust-overlay }:
     let
       # Nixpkgs 26.11 dropped x86_64-darwin; retain its package asset hashes
       # for older consumers but do not evaluate that unsupported system here.
@@ -89,6 +95,9 @@
           # A Wayland screen locker: Linux only.
           hyprlock = pkgs.callPackage ./packages/hyprlock/package.nix {
             hyprlockSource = hyprlock;
+          };
+          hyprshell = pkgs.callPackage ./packages/hyprshell/package.nix {
+            hyprshellSource = hyprshell;
           };
           # Upstream ships Linux-only release binaries.
           computer-use-linux = pkgs.callPackage ./packages/computer-use-linux/package.nix { };

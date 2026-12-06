@@ -1,0 +1,67 @@
+{
+  lib,
+  rustPlatform,
+  hyprshellSource,
+  dbus,
+  desktop-file-utils,
+  gtk4,
+  gtk4-layer-shell,
+  libadwaita,
+  libgbm,
+  libnotify,
+  pkg-config,
+  wrapGAppsHook4,
+}:
+
+# Hyprshell 4.11 alpha from its release tag, with the click-to-focus patch
+# queued upstream (H3rmt/hyprshell). The alpha carries the live window
+# previews; nixpkgs' 4.10.x has icon tiles only. Frozen in dotman's registry
+# until 4.11 is released and the patch is upstream.
+let
+  version = (lib.importTOML "${hyprshellSource}/Cargo.toml").package.version;
+in
+rustPlatform.buildRustPackage {
+  pname = "hyprshell";
+  inherit version;
+  src = hyprshellSource;
+
+  patches = [ ./patches/switch-click.patch ];
+
+  cargoHash = "sha256-1DJVzEClCzL1+i0/3QwzRxu7ATmmyPnF0OjwnmdnQyU=";
+
+  nativeBuildInputs = [
+    desktop-file-utils
+    pkg-config
+    wrapGAppsHook4
+  ];
+  buildInputs = [
+    dbus
+    gtk4
+    gtk4-layer-shell
+    libadwaita
+    libgbm
+    libnotify
+  ];
+
+  postInstall = ''
+    install -Dm644 packaging/hyprshell-settings.desktop $out/share/applications/hyprshell-settings.desktop
+    install -Dm644 packaging/hyprshell-settings.png $out/share/pixmaps/hyprshell-settings.png
+    mkdir -p $out/share/hyprshell
+    cp -r packaging/share/. $out/share/hyprshell/
+  '';
+
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    $out/bin/hyprshell --version | grep -F "${version}" >/dev/null
+    runHook postInstallCheck
+  '';
+
+  meta = {
+    mainProgram = "hyprshell";
+    description = "Hyprland window switcher and launcher with live previews (4.11 alpha, click-to-focus)";
+    homepage = "https://github.com/h3rmt/hyprshell";
+    license = lib.licenses.mit;
+    platforms = lib.platforms.linux;
+  };
+}
