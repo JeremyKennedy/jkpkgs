@@ -13,10 +13,11 @@
   wrapGAppsHook4,
 }:
 
-# Hyprshell 4.11 alpha from its release tag, with the click-to-focus patch
-# queued upstream (H3rmt/hyprshell). The alpha carries the live window
-# previews; nixpkgs' 4.10.x has icon tiles only. Frozen in dotman's registry
-# until 4.11 is released and the patch is upstream.
+# Hyprshell 4.11 alpha from its release tag, with the click-to-focus and
+# workspace-address patches queued upstream (H3rmt/hyprshell). The alpha
+# carries the live window previews; nixpkgs' 4.10.x has icon tiles only.
+# Frozen in dotman's registry until 4.11 is released and the patches are
+# upstream.
 let
   version = (lib.importTOML "${hyprshellSource}/Cargo.toml").package.version;
 in
@@ -25,7 +26,14 @@ rustPlatform.buildRustPackage {
   inherit version;
   src = hyprshellSource;
 
-  patches = [ ./patches/switch-click.patch ];
+  patches = [
+    ./patches/switch-click.patch
+    # Hyprland 0.57's movewindowv2/workspace events carry workspace
+    # addresses ("1A"), not numeric ids; the vendored parser aborted the
+    # event listener on them, so a Hyprland config reload wiped the
+    # Alt+Tab binds with nothing left to re-register them.
+    ./patches/workspace-address.patch
+  ];
 
   cargoHash = "sha256-1DJVzEClCzL1+i0/3QwzRxu7ATmmyPnF0OjwnmdnQyU=";
 
