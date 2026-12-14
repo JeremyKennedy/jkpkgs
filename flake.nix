@@ -26,7 +26,7 @@
     # The build fork: an upstream release plus one commit per local change,
     # pinned by its jk/v* tag's archive (packages/openchamber/README.md). The
     # fork is public, so every consumer fetches it without credentials.
-    url = "https://git.jeremyk.net/jeremy/openchamber/archive/jk/v2.9.1-1.tar.gz";
+    url = "https://git.jeremyk.net/jeremy/openchamber/archive/jk/v2.10.1-1.tar.gz";
     flake = false;
   };
   inputs.rust-overlay = {
@@ -216,9 +216,11 @@
               patchShebangs node_modules
               export HOME="$PWD/.home"
               mkdir -p "$HOME"
-              # The server type-check resolves @openchamber/sdk from its dist, as
-              # the core's own build does before it builds the web.
+              # The type-check resolves @openchamber/sdk and @openchamber/account-core
+              # from their dist outputs, as the install's postinstall builds them
+              # before the core builds the web.
               bun run --cwd packages/sdk build
+              bun run --cwd packages/account-core build
               bun run type-check
               touch $out
             '';
