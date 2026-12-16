@@ -14,10 +14,12 @@
 }:
 
 # Hyprshell 4.11 alpha from its release tag, with the click-to-focus and
-# workspace-address patches queued upstream (H3rmt/hyprshell). The alpha
-# carries the live window previews; nixpkgs' 4.10.x has icon tiles only.
-# Frozen in dotman's registry until 4.11 is released and the patches are
-# upstream.
+# workspace-address fixes as patches. The alpha carries the live window
+# previews; nixpkgs' 4.10.x has icon tiles only. Both fixes are merged
+# upstream (H3rmt/hyprshell #545, #548) into the `hyprshell` branch, but the
+# alpha.2 tag was cut from `hyprshell-toml-edit-rewrite`, and `hyprshell`
+# lacks its config changes (`live_preview`), so pinning that branch breaks
+# the config. Frozen in dotman's registry until a 4.11 tag has both fixes.
 let
   version = (lib.importTOML "${hyprshellSource}/Cargo.toml").package.version;
 in
