@@ -17,9 +17,11 @@
     flake = false;
   };
   inputs.hyprshell = {
-    # 4.11 alpha: live window previews are not in 4.10.x. The click-to-focus
-    # patch is queued upstream; frozen in dotman's registry until 4.11 ships.
-    url = "github:h3rmt/hyprshell/v4.11.0-alpha.2";
+    # 4.11 development branch: live window previews are not in 4.10.x, and no
+    # 4.11 alpha tag yet carries the click-to-focus and workspace-address
+    # fixes merged after alpha.2. Frozen in dotman's registry; move to the
+    # next 4.11 tag once one includes them.
+    url = "github:h3rmt/hyprshell/a16e2c8a95feea7a158909e63eff7d868186e9a8";
     flake = false;
   };
   inputs.openchamber = {

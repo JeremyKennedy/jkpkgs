@@ -13,11 +13,11 @@
   wrapGAppsHook4,
 }:
 
-# Hyprshell 4.11 alpha from its release tag, with the click-to-focus and
-# workspace-address patches queued upstream (H3rmt/hyprshell). The alpha
-# carries the live window previews; nixpkgs' 4.10.x has icon tiles only.
-# Frozen in dotman's registry until 4.11 is released and the patches are
-# upstream.
+# Hyprshell 4.11 from upstream's development branch, pinned to a commit that
+# includes the click-to-focus and workspace-address fixes (H3rmt/hyprshell
+# #545, #548). 4.11 carries the live window previews; nixpkgs' 4.10.x has
+# icon tiles only. Frozen in dotman's registry until a 4.11 tag includes
+# both fixes.
 let
   version = (lib.importTOML "${hyprshellSource}/Cargo.toml").package.version;
 in
@@ -26,16 +26,7 @@ rustPlatform.buildRustPackage {
   inherit version;
   src = hyprshellSource;
 
-  patches = [
-    ./patches/switch-click.patch
-    # Hyprland 0.57's movewindowv2/workspace events carry workspace
-    # addresses ("1A"), not numeric ids; the vendored parser aborted the
-    # event listener on them, so a Hyprland config reload wiped the
-    # Alt+Tab binds with nothing left to re-register them.
-    ./patches/workspace-address.patch
-  ];
-
-  cargoHash = "sha256-1DJVzEClCzL1+i0/3QwzRxu7ATmmyPnF0OjwnmdnQyU=";
+  cargoHash = "sha256-+m/xhTBRTYIjdRxLyfPJhPkNm5QLjmbrYQRPSAI6k1s=";
 
   nativeBuildInputs = [
     desktop-file-utils
@@ -67,7 +58,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     mainProgram = "hyprshell";
-    description = "Hyprland window switcher and launcher with live previews (4.11 alpha, click-to-focus)";
+    description = "Hyprland window switcher and launcher with live previews (4.11 development branch)";
     homepage = "https://github.com/h3rmt/hyprshell";
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;
