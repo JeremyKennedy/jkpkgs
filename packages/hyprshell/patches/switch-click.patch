@@ -1,0 +1,108 @@
+diff --git a/crates/windows-lib/src/switch/clients.rs b/crates/windows-lib/src/switch/clients.rs
+index 89130ce..74f944f 100644
+--- a/crates/windows-lib/src/switch/clients.rs
++++ b/crates/windows-lib/src/switch/clients.rs
+@@ -37,7 +37,9 @@ pub struct ClientsInit {
+ }
+ 
+ #[derive(Debug)]
+-pub enum ClientsOutput {}
++pub enum ClientsOutput {
++    Clicked(ClientId),
++}
+ 
+ #[relm4::factory(pub)]
+ impl FactoryComponent for Clients {
+@@ -53,6 +55,7 @@ impl FactoryComponent for Clients {
+                 #[watch]
+                 set_css_classes: if self.active { &["active", "client"] } else { &["client"] },
+                 set_cursor_from_name: Some("pointer"),
++                connect_clicked[sender, id = self.id] => move |_| sender.output_sender().emit(ClientsOutput::Clicked(id)),
+                 set_width_request: scale(self.monitor_data.width, self.scale),
+                 set_height_request: scale(self.monitor_data.height, self.scale),
+                 gtk::Frame {
+@@ -109,7 +112,7 @@ impl FactoryComponent for Clients {
+         _index: &DynamicIndex,
+         root: Self::Root,
+         _returned_widget: &<Self::ParentWidget as relm4::factory::FactoryView>::ReturnedWidget,
+-        _sender: FactorySender<Self>,
++        sender: FactorySender<Self>,
+     ) -> Self::Widgets {
+         let widgets = view_output!();
+ 
+diff --git a/crates/windows-lib/src/switch/root.rs b/crates/windows-lib/src/switch/root.rs
+index b052765..7f04eab 100644
+--- a/crates/windows-lib/src/switch/root.rs
++++ b/crates/windows-lib/src/switch/root.rs
+@@ -2,8 +2,9 @@ use crate::data::{SortConfig, collect_data};
+ use crate::next::{find_next_client, find_next_workspace};
+ #[cfg(feature = "live_windows")]
+ use crate::shared::refresh_captures;
+-use crate::shared::{Workspaces, WorkspacesInit, WorkspacesInput};
+-use core_lib::{Active, ByFirst, Direction, HyprlandData, SWITCH_NAMESPACE};
++use crate::shared::{Workspaces, WorkspacesInit, WorkspacesInput, WorkspacesOutput};
++use crate::switch::clients::ClientsOutput;
++use core_lib::{Active, ByFirst, ClientId, Direction, HyprlandData, SWITCH_NAMESPACE, WorkspaceAddress};
+ use exec_lib::switch::{switch_client, switch_workspace};
+ #[cfg(feature = "live_windows")]
+ use exec_lib::wayland_capture::CaptureManager;
+@@ -62,6 +63,8 @@ pub enum SwitchRootInput {
+     Switch(Direction),
+     CloseSwitch(bool),
+     CloseCurrentItem,
++    ClickedWorkspace(WorkspaceAddress),
++    ClickedClient(ClientId),
+     ReloadSwitch,
+     #[cfg(feature = "live_windows")]
+     RefreshThumbnails,
+@@ -126,12 +129,17 @@ impl SimpleComponent for SwitchRoot {
+ 
+         let items: FactoryVecDeque<Workspaces> = FactoryVecDeque::builder()
+             .launch(gtk::FlowBox::default())
+-            .detach();
++            .forward(sender.input_sender(), |msg| match msg {
++                WorkspacesOutput::Clicked(ws) => SwitchRootInput::ClickedWorkspace(ws),
++                WorkspacesOutput::ClickedC(id) => SwitchRootInput::ClickedClient(id),
++            });
+ 
+         let clients_only: FactoryVecDeque<crate::switch::clients::Clients> =
+             FactoryVecDeque::builder()
+                 .launch(gtk::FlowBox::default())
+-                .detach();
++                .forward(sender.input_sender(), |msg| match msg {
++                    ClientsOutput::Clicked(id) => SwitchRootInput::ClickedClient(id),
++                });
+ 
+         let model = Self {
+             general: init.general,
+@@ -217,6 +225,30 @@ impl SimpleComponent for SwitchRoot {
+                 }
+                 sender.input_sender().emit(SwitchRootInput::ReloadSwitch);
+             }
++            SwitchRootInput::ClickedClient(id) => {
++                if self.open {
++                    self.data.active.client = Some(id);
++                    self.open = false;
++                    self.close_switch(true);
++                }
++            }
++            SwitchRootInput::ClickedWorkspace(address) => {
++                if self.open {
++                    let monitor = self
++                        .data
++                        .hypr_data
++                        .workspaces
++                        .find_by_first(&address)
++                        .map_or(self.data.active.monitor, |workspace| workspace.monitor);
++                    self.data.active = Active {
++                        client: None,
++                        workspace: address,
++                        monitor,
++                    };
++                    self.open = false;
++                    self.close_switch(true);
++                }
++            }
+             SwitchRootInput::ReloadSwitch => {
+                 if self.open {
+                     self.reload_switch();
