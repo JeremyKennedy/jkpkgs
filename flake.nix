@@ -44,10 +44,6 @@
         "aarch64-linux"
         "aarch64-darwin"
       ];
-      dshSystems = [
-        "x86_64-linux"
-        "aarch64-darwin"
-      ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       rustPlatformFor =
         pkgs:
@@ -111,10 +107,6 @@
           openchamber-desktop = pkgs.callPackage ./packages/openchamber-desktop/package.nix {
             inherit (packages) openchamber opencode;
           };
-          orca = pkgs.callPackage ./packages/orca/package.nix { };
-        }
-        // pkgs.lib.optionalAttrs (pkgs.lib.elem system dshSystems) {
-          dsh = pkgs.callPackage ./packages/dsh/package.nix { };
         }
       );
 
@@ -170,26 +162,12 @@
           # check); any other passthru.tests entry gets a sibling
           # `<package>-<test>` key, so no flake edit is needed when a
           # package adds its own tests.
-          #
-          # dsh-webStartup is temporarily excluded: dsh 0.2.1-alpha.1's
-          # `dsh web` fails deterministically under node 24
-          # (node-addon-require-builtin "Unsupported/no-getter"), inside
-          # the sandbox and on the desktop alike. The test stays in
-          # package.nix (it is correct — the product is broken); drop
-          # this entry once a dsh bump boots again.
-          excludedRuntimeTests = [ "dsh-webStartup" ];
-          extraTests = pkgs.lib.removeAttrs (pkgs.lib.concatMapAttrs (
+          extraTests = pkgs.lib.concatMapAttrs (
             name: package:
               pkgs.lib.mapAttrs' (
                 test: drv: pkgs.lib.nameValuePair "${name}-${test}" drv
               ) (pkgs.lib.filterAttrs (test: _: test != "version") (package.passthru.tests or { }))
-          ) packages) excludedRuntimeTests;
-          dsh-platform-matrix =
-            assert self.packages.x86_64-linux ? dsh;
-            assert self.packages.aarch64-darwin ? dsh;
-            assert !(self.packages.aarch64-linux ? dsh);
-            assert !(self.packages ? "x86_64-darwin");
-            pkgs.runCommand "dsh-platform-matrix" { } "touch $out";
+          ) packages;
           # The fork's tree must type-check, not only build. Vite does not
           # type-check, so a change that calls a helper it never imported still
           # builds green and throws at runtime (dictation-recovery shipped
@@ -255,7 +233,7 @@
         ) packages
         // extraTests
         // {
-          inherit dsh-platform-matrix openchamber-types openchamber-mobile-markers;
+          inherit openchamber-types openchamber-mobile-markers;
         }
       );
     };
