@@ -13,7 +13,7 @@
   inputs.hyprlock = {
     # Upstream release tag; dotman's updater rewrites the tag (TagRef) and
     # the patch queue in packages/hyprlock must still apply and build.
-    url = "github:hyprwm/hyprlock/v0.9.7";
+    url = "github:hyprwm/hyprlock/v0.9.8";
     flake = false;
   };
   inputs.hyprshell = {

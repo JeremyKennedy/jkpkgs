@@ -1,4 +1,4 @@
-From 683dcda3572752ad2d683f36e4dbaa76e2138d4b Mon Sep 17 00:00:00 2001
+From 705d937176621ad9be0ff686f874860969369947 Mon Sep 17 00:00:00 2001
 From: Jeremy Kennedy <me@jeremyk.net>
 Date: Sat, 5 Dec 2026 09:06:43 -0500
 Subject: [PATCH] auth/widgets: keep passwd lookups off the first lock frame
@@ -18,10 +18,6 @@ m_username, with getpwuid_r since it no longer runs on the main thread
 alongside the labels' getpwuid. formatString only looks the user up when
 the text contains $USER or $DESC; a $DESC label still waits for its own
 first lookup, which the text needs.
-
-Backport to v0.9.7 of the lock-frame-fixes branch. This release still creates
-CAuth before the lock request (#1091 is not in it), so here the constructor's
-lookup delayed the lock request itself; moving it to the PAM thread fixes both.
 ---
  src/auth/Pam.cpp                 |  6 ++++--
  src/helpers/MiscFunctions.cpp    | 14 ++++++++++----
@@ -29,19 +25,19 @@ lookup delayed the lock request itself; moving it to the PAM thread fixes both.
  3 files changed, 24 insertions(+), 8 deletions(-)
 
 diff --git a/src/auth/Pam.cpp b/src/auth/Pam.cpp
-index 9cd16c9..d17490a 100644
+index 9237268..a8527a0 100644
 --- a/src/auth/Pam.cpp
 +++ b/src/auth/Pam.cpp
-@@ -85,8 +85,6 @@ CPam::CPam() {
+@@ -107,8 +107,6 @@ CPam::CPam() {
          m_sPamModule = "su";
      }
  
 -    m_username = getUsernameForCurrentUid();
 -
      m_sConversationState.waitForInput = [this]() { this->waitForInput(); };
- }
  
-@@ -96,6 +94,10 @@ CPam::~CPam() {
+     static const auto ENABLEFINGERPRINT = g_pConfigManager->getValue<Hyprlang::INT>("auth:fingerprint:enabled");
+@@ -121,6 +119,10 @@ CPam::~CPam() {
  
  void CPam::init() {
      m_thread = std::thread([this]() {

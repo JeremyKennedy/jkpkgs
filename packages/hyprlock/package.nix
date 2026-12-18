@@ -10,12 +10,12 @@
 # local patch queue. Drift fails closed at build time.
 #
 # 1. fingerprint-recovery: after a long suspend the reader can fail the first
-#    transfer on the claim hyprlock kept across sleep, which hyprlock 0.9.7
+#    transfer on the claim hyprlock kept across sleep, which hyprlock 0.9.8
 #    turns into "Fingerprint auth disabled" for the rest of the lock. Rebuild
 #    the session instead (release, look the device up, claim, verify), with a
 #    bounded backoff. Same change as the `fingerprint-recovery` branch on
 #    upstream main in the custody mirror (forgejo:jeremy/hyprlock); this is
-#    its v0.9.7 backport.
+#    its v0.9.8 backport.
 # 2. background-alpha: a scaled, blurred or transformed background went
 #    through a framebuffer with two bits of alpha, so a translucent overlay
 #    image with an alpha gradient came out as four hard bands. RGBA16F, like
@@ -25,12 +25,12 @@
 #    NSS stalled (nsncd's workers stuck on DNS after Wi-Fi drops at suspend)
 #    the frame came too late, sleep went ahead and the desktop showed on wake.
 #    Look the user up on the PAM thread, and in labels only for $USER/$DESC.
-#    Upstream's #1091 (lock requested before auth init, after 0.9.7) is not
-#    needed with it: here the lookup leaves the main thread altogether.
+#    Upstream's #1091 (lock requested before auth init) defers auth creation,
+#    and the lookup still leaves the main thread altogether.
 # 2 and 3 are the `lock-frame-fixes` branch on the custody mirror's main; these
-# are their v0.9.7 backports.
+# are their v0.9.8 backports.
 #
-# Regenerate from the custody mirror's `jk/v<version>` branch:
+# Regenerate from the custody mirror's `jk/v0.9.8` branch:
 #   git format-patch -1 --no-signature --stdout HEAD~2 > patches/fingerprint-recovery.patch
 #   git format-patch -1 --no-signature --stdout HEAD~1 > patches/background-alpha.patch
 #   git format-patch -1 --no-signature --stdout HEAD > patches/lookup-off-lock-frame.patch
