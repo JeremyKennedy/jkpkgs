@@ -9,6 +9,7 @@ const source = `const sep = "/";
 function stripBom(text) { return text; }
 function canonicalizePath(p) { return p; }
 function pathsEqual(a, b) { return a === b; }
+function getResourcePathKey(p) { return p; }
 function findGitPaths(cwd) { return null; }
 function loadContextFileFromDir(dir) {
     const candidates = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
@@ -49,11 +50,11 @@ export function loadProjectContextFiles(options) {
     const resolvedCwd = resolvePath(options.cwd);
     const resolvedAgentDir = resolvePath(options.agentDir);
     const contextFiles = [];
-    const seenPaths = new Set();
+    const seenPathKeys = new Set();
     const globalContext = loadContextFileFromDir(resolvedAgentDir);
     if (globalContext) {
         contextFiles.push(globalContext);
-        seenPaths.add(globalContext.path);
+        seenPathKeys.add(getResourcePathKey(globalContext.path));
     }
     const ancestorContextFiles = [];
     const shadowedContextFile = findShadowedContextFile(resolvedCwd);
@@ -65,9 +66,12 @@ export function loadProjectContextFiles(options) {
         const isShadowed = shadowedContextFile !== undefined &&
             contextFile !== null &&
             pathsEqual(join(canonicalizePath(currentDir), basename(contextFile.path)), shadowedContextFile);
-        if (contextFile && !isShadowed && !seenPaths.has(contextFile.path)) {
-            ancestorContextFiles.unshift(contextFile);
-            seenPaths.add(contextFile.path);
+        if (contextFile && !isShadowed) {
+            const pathKey = getResourcePathKey(contextFile.path);
+            if (!seenPathKeys.has(pathKey)) {
+                ancestorContextFiles.unshift(contextFile);
+                seenPathKeys.add(pathKey);
+            }
         }
         const parentDir = dirname(currentDir);
         if (parentDir === currentDir)

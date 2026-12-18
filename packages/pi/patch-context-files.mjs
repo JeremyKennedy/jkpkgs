@@ -66,12 +66,13 @@ const newFunction = `function loadContextFilesFromDir(dir) {
 const oldGlobal = `    const globalContext = loadContextFileFromDir(resolvedAgentDir);
     if (globalContext) {
         contextFiles.push(globalContext);
-        seenPaths.add(globalContext.path);
+        seenPathKeys.add(getResourcePathKey(globalContext.path));
     }`;
 const newGlobal = `    for (const globalContext of loadContextFilesFromDir(resolvedAgentDir)) {
-        if (!seenPaths.has(globalContext.path)) {
+        const pathKey = getResourcePathKey(globalContext.path);
+        if (!seenPathKeys.has(pathKey)) {
             contextFiles.push(globalContext);
-            seenPaths.add(globalContext.path);
+            seenPathKeys.add(pathKey);
         }
     }`;
 
@@ -81,9 +82,12 @@ const oldAncestor = `        const contextFile = loadContextFileFromDir(currentD
         const isShadowed = shadowedContextFile !== undefined &&
             contextFile !== null &&
             pathsEqual(join(canonicalizePath(currentDir), basename(contextFile.path)), shadowedContextFile);
-        if (contextFile && !isShadowed && !seenPaths.has(contextFile.path)) {
-            ancestorContextFiles.unshift(contextFile);
-            seenPaths.add(contextFile.path);
+        if (contextFile && !isShadowed) {
+            const pathKey = getResourcePathKey(contextFile.path);
+            if (!seenPathKeys.has(pathKey)) {
+                ancestorContextFiles.unshift(contextFile);
+                seenPathKeys.add(pathKey);
+            }
         }`;
 const newAncestor = `        // Compare the directory's real path, not the file's: a worktree AGENTS.md that
         // symlinks to the main repo's file resolves to the shadowed path itself.
@@ -91,12 +95,12 @@ const newAncestor = `        // Compare the directory's real path, not the file'
         const dirContextFiles = loadContextFilesFromDir(currentDir).filter((contextFile) => {
             const isShadowed = shadowedContextFile !== undefined &&
                 pathsEqual(join(canonicalDir, basename(contextFile.path)), shadowedContextFile);
-            return !isShadowed && !seenPaths.has(contextFile.path);
+            return !isShadowed && !seenPathKeys.has(getResourcePathKey(contextFile.path));
         });
         if (dirContextFiles.length > 0) {
             ancestorContextFiles.unshift(...dirContextFiles);
             for (const contextFile of dirContextFiles) {
-                seenPaths.add(contextFile.path);
+                seenPathKeys.add(getResourcePathKey(contextFile.path));
             }
         }`;
 
