@@ -39,7 +39,10 @@ hyprlock.overrideAttrs (
     version = lib.fileContents "${hyprlockSource}/VERSION";
     src = hyprlockSource;
 
-    patches = (old.patches or [ ]) ++ [
+    # nixpkgs still carries a hyprgraphics compatibility patch for 0.9.7's
+    # source; 0.9.8 already includes it, and applying it again reverses cleanly
+    # into a failed build.
+    patches = (lib.filter (patch: (patch.name or "") != "hyprgraphics-0.8.0-compatibility.patch") (old.patches or [ ])) ++ [
       ./patches/fingerprint-recovery.patch
       ./patches/background-alpha.patch
       ./patches/lookup-off-lock-frame.patch

@@ -1,11 +1,11 @@
 diff --git a/src/persist/restore.rs b/src/persist/restore.rs
-index a8c6fd35..0a6fb96d 100644
+index 8a849d01..51f49a4e 100644
 --- a/src/persist/restore.rs
 +++ b/src/persist/restore.rs
-@@ -584,6 +584,10 @@ fn restore_tab(
-         let handoff_agent_state = imported_runtime
+@@ -588,6 +588,10 @@ fn restore_tab(
+         let handoff_program_status = imported_runtime
              .as_ref()
-             .and_then(|imported| imported.state.agent_state.clone());
+             .and_then(|imported| imported.state.program_status.clone());
 +        #[cfg(unix)]
 +        let imported_terminal_title = imported_runtime
 +            .as_ref()
@@ -13,7 +13,7 @@ index a8c6fd35..0a6fb96d 100644
          let pending_native_agent_restore = if was_imported {
              None
          } else {
-@@ -688,6 +692,10 @@ fn restore_tab(
+@@ -692,6 +696,10 @@ fn restore_tab(
              Ok(runtime) => {
                  let terminal_id = TerminalId::alloc();
                  let mut terminal = TerminalState::new(terminal_id.clone(), cwd.clone());
@@ -24,7 +24,7 @@ index a8c6fd35..0a6fb96d 100644
                  if was_imported {
                      if let Some(argv) = saved_launch_argv {
                          terminal = terminal.with_launch_argv(argv).with_respawn_shell_on_exit();
-@@ -2227,4 +2235,110 @@ mod tests {
+@@ -2236,4 +2244,110 @@ mod tests {
          history.layout_fingerprint = super::super::snapshot::layout_fingerprint(&snapshot);
          (snapshot, history)
      }
@@ -136,7 +136,7 @@ index a8c6fd35..0a6fb96d 100644
 +    }
  }
 diff --git a/src/server/headless/lifecycle.rs b/src/server/headless/lifecycle.rs
-index 8ab39584..75a23361 100644
+index ed3d245c..253aa3e3 100644
 --- a/src/server/headless/lifecycle.rs
 +++ b/src/server/headless/lifecycle.rs
 @@ -1,6 +1,23 @@
@@ -163,10 +163,10 @@ index 8ab39584..75a23361 100644
  
  pub(super) fn wait_for_live_handoff_response_write(
      response_write_complete: Option<std::sync::mpsc::Receiver<()>>,
-@@ -89,6 +106,9 @@ impl HeadlessServer {
-                 .terminals
-                 .get(terminal_id)
-                 .and_then(|terminal| terminal.handoff_agent_state());
+@@ -88,6 +105,9 @@ impl HeadlessServer {
+                 handoff_runtime.program_status =
+                     terminal.handoff_program_status(runtime.latest_program_status_report());
+             }
 +            let terminal = self.app.state.terminals.get(terminal_id);
 +            handoff_runtime.terminal_title =
 +                handoff_terminal_title(handoff_runtime.terminal_title.take(), terminal);
