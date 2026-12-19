@@ -13,9 +13,9 @@
 #    transfer on the claim hyprlock kept across sleep, which hyprlock 0.9.8
 #    turns into "Fingerprint auth disabled" for the rest of the lock. Rebuild
 #    the session instead (release, look the device up, claim, verify), with a
-#    bounded backoff. Same change as the `fingerprint-recovery` branch on
-#    upstream main in the custody mirror (forgejo:jeremy/hyprlock); this is
-#    its v0.9.8 backport.
+#    bounded backoff. The same recovery also handles a reader that
+#    re-enumerated, fprintd restarting under a live lock (watched through its
+#    D-Bus owner), and a wake while verification was still marked active.
 # 2. background-alpha: a scaled, blurred or transformed background went
 #    through a framebuffer with two bits of alpha, so a translucent overlay
 #    image with an alpha gradient came out as four hard bands. RGBA16F, like
@@ -30,10 +30,11 @@
 # 2 and 3 are the `lock-frame-fixes` branch on the custody mirror's main; these
 # are their v0.9.8 backports.
 #
-# Regenerate from the custody mirror's `jk/v0.9.8` branch:
-#   git format-patch -1 --no-signature --stdout HEAD~2 > patches/fingerprint-recovery.patch
+# Regenerate background-alpha and lookup-off-lock-frame from the custody
+# mirror's `jk/v0.9.8` branch:
 #   git format-patch -1 --no-signature --stdout HEAD~1 > patches/background-alpha.patch
 #   git format-patch -1 --no-signature --stdout HEAD > patches/lookup-off-lock-frame.patch
+# fingerprint-recovery is still local while its upstream PR is prepared.
 hyprlock.overrideAttrs (
   finalAttrs: old: {
     version = lib.fileContents "${hyprlockSource}/VERSION";
