@@ -1,4 +1,4 @@
-From 037bbc629d59436c94d372a74b37d304c4766fb7 Mon Sep 17 00:00:00 2001
+From 2276eeb1943992cf8172f9670a57cb1c8b640815 Mon Sep 17 00:00:00 2001
 From: Jeremy Kennedy <me@jeremyk.net>
 Date: Fri, 4 Dec 2026 11:20:45 -0500
 Subject: [PATCH] fingerprint: recover the session after reader or fprintd
@@ -31,18 +31,19 @@ watch NameOwnerChanged for net.reactivated.Fprint and rebuild the session
 when the owner disappears or changes; an owner appearing after recovery
 gave up also retries. On wake, rebuild when verification is still marked
 active, since a daemon that died during sleep never sent the suspend error
-that clears it.
+that clears it. Release the owner-watch proxy in terminate(), before
+hyprlock tears down its D-Bus connection at exit.
 
 Builds on the approaches in #1045, #1049 and #1098.
 ---
- src/auth/Fingerprint.cpp         | 89 ++++++++++++++++++++++++++++++--
+ src/auth/Fingerprint.cpp         | 93 ++++++++++++++++++++++++++++++--
  src/auth/Fingerprint.hpp         |  6 +++
- src/auth/FingerprintRecovery.hpp | 38 ++++++++++++++
- 3 files changed, 129 insertions(+), 4 deletions(-)
+ src/auth/FingerprintRecovery.hpp | 38 +++++++++++++
+ 3 files changed, 133 insertions(+), 4 deletions(-)
  create mode 100644 src/auth/FingerprintRecovery.hpp
 
 diff --git a/src/auth/Fingerprint.cpp b/src/auth/Fingerprint.cpp
-index cc6cb3d..0860ec4 100644
+index cc6cb3d..a1956de 100644
 --- a/src/auth/Fingerprint.cpp
 +++ b/src/auth/Fingerprint.cpp
 @@ -79,6 +79,26 @@ void CFingerprint::init() {
@@ -91,7 +92,20 @@ index cc6cb3d..0860ec4 100644
      });
  }
  
-@@ -182,6 +211,10 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
+@@ -125,8 +154,12 @@ bool CFingerprint::checkWaiting() {
+ }
+ 
+ void CFingerprint::terminate() {
++    // Drop the bus proxy before hyprlock tears down the D-Bus connection.
++    m_sDBUSState.bus.reset();
+     if (!m_sDBUSState.abort)
+         releaseDevice();
++    else
++        m_sDBUSState.device.reset();
+ }
+ 
+ bool CFingerprint::createDeviceProxy() {
+@@ -182,6 +215,10 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
          Log::logger->log(Log::INFO, "fprint: device suspended");
          return;
      }
@@ -102,7 +116,7 @@ index cc6cb3d..0860ec4 100644
      switch (matchResult) {
          case MATCH_INVALID: Log::logger->log(Log::WARN, "fprint: unknown status: {}", result); break;
          case MATCH_NO_MATCH:
-@@ -197,6 +230,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
+@@ -197,6 +234,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
              break;
          case MATCH_UNKNOWN_ERROR:
              stopVerify();
@@ -111,7 +125,7 @@ index cc6cb3d..0860ec4 100644
              m_sFailureReason = "Fingerprint auth disabled (unknown error)";
              break;
          case MATCH_MATCHED:
-@@ -221,6 +256,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
+@@ -221,6 +260,8 @@ void CFingerprint::handleVerifyStatus(const std::string& result, bool done) {
              m_sPrompt = "Remove your finger and try again";
              break;
          case MATCH_DISCONNECTED:
@@ -120,7 +134,7 @@ index cc6cb3d..0860ec4 100644
              m_sFailureReason   = "Fingerprint device disconnected";
              m_sDBUSState.abort = true;
              break;
-@@ -242,8 +279,11 @@ void CFingerprint::claimDevice() {
+@@ -242,8 +283,11 @@ void CFingerprint::claimDevice() {
              Log::logger->log(Log::WARN, "fprint: could not claim device, {}", e->what());
  
              // A previous hyprlock instance might still hold the reader for a moment after unlocking.
@@ -134,7 +148,7 @@ index cc6cb3d..0860ec4 100644
          } else {
              Log::logger->log(Log::INFO, "fprint: claimed device");
              startVerify();
-@@ -254,8 +294,12 @@ void CFingerprint::claimDevice() {
+@@ -254,8 +298,12 @@ void CFingerprint::claimDevice() {
  void CFingerprint::startVerify(bool isRetry) {
      m_sDBUSState.verifying = true;
      if (!m_sDBUSState.device) {
@@ -148,7 +162,7 @@ index cc6cb3d..0860ec4 100644
  
          claimDevice();
          return;
-@@ -264,6 +308,10 @@ void CFingerprint::startVerify(bool isRetry) {
+@@ -264,6 +312,10 @@ void CFingerprint::startVerify(bool isRetry) {
      m_sDBUSState.device->callMethodAsync("VerifyStart").onInterface(DEVICE).withArguments(finger).uponReplyInvoke([this, isRetry](std::optional<sdbus::Error> e) {
          if (e) {
              Log::logger->log(Log::WARN, "fprint: could not start verifying, {}", e->what());
@@ -159,7 +173,7 @@ index cc6cb3d..0860ec4 100644
              if (isRetry)
                  m_sFailureReason = "Fingerprint auth disabled (failed to restart)";
  
-@@ -308,3 +356,36 @@ bool CFingerprint::releaseDevice() {
+@@ -308,3 +360,36 @@ bool CFingerprint::releaseDevice() {
      Log::logger->log(Log::INFO, "fprint: released device");
      return true;
  }
