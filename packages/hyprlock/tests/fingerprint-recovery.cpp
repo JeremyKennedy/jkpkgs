@@ -1,9 +1,9 @@
 // The fingerprint recovery budget from patches/fingerprint-recovery.patch:
 // three attempts backing off 1 s, 2 s, 4 s, then give up; a scan the reader
 // answers, or a wake from sleep, starts the count over. The D-Bus calls
-// around it (release, GetDefaultDevice, Claim, VerifyStart) need fprintd and
-// are not exercised here; foundAt() models the wake-time lookup on top of
-// the real budget.
+// around it (release, GetDefaultDevice, Claim, VerifyStart, and the fprintd
+// service-owner watch) need fprintd and are not exercised here; foundAt()
+// models the wake-time lookup on top of the real budget.
 #include "FingerprintRecovery.hpp"
 
 #include <cstdio>
@@ -42,11 +42,13 @@ static void check(bool ok, const char* what) {
 int main() {
     CFingerprintRecovery recovery;
     check(recovery.attempts() == 0, "starts with no attempts");
+    check(!recovery.exhausted(), "starts not exhausted");
 
     check(recovery.next() == std::optional{1000ms}, "first attempt after 1 s");
     check(recovery.next() == std::optional{2000ms}, "second attempt after 2 s");
     check(recovery.next() == std::optional{4000ms}, "third attempt after 4 s");
     check(recovery.attempts() == 3, "three attempts used");
+    check(recovery.exhausted(), "exhausted after three attempts");
 
     check(!recovery.next().has_value(), "gives up after three attempts");
     check(!recovery.next().has_value(), "stays given up");
@@ -54,6 +56,7 @@ int main() {
 
     recovery.reset();
     check(recovery.attempts() == 0, "reset clears the attempts");
+    check(!recovery.exhausted(), "reset clears exhaustion");
     check(recovery.next() == std::optional{1000ms}, "after a reset the backoff starts over");
 
     // The reader back within the second: the first recovery finds it.
