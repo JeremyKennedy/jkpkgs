@@ -10,17 +10,18 @@ what jkpkgs does with the pin.
 
 ## The pin
 
-`flake.nix` declares the `openchamber` input as the tag's archive,
-`https://git.jeremyk.net/jeremy/openchamber/archive/jk/v<release>-<n>.tar.gz`.
-The fork is public, so Buildbot, Cedar and every other consumer fetch it without
-credentials. A tag is never moved or deleted, so every lock that names one stays
-fetchable after the `jk` branch is rebased.
+`flake.nix` declares the `openchamber` input as the tag over SSH,
+`git+ssh://forgejo@git.jeremyk.net/jeremy/openchamber.git?ref=refs/tags/jk/v<release>-<n>&shallow=1`,
+like the other private inputs. Every builder needs read access to the fork:
+workstations through their user key, Buildbot through the `buildbot-worker-navi`
+deploy key, Cedar and Hemlock through their bot accounts as collaborators, and
+the Android jobs through the `bee-runner` deploy key. A tag is never moved or
+deleted, so every lock that names one stays fetchable after the `jk` branch is
+rebased.
 
-The archive, not a `git+https` input: Forgejo makes it with `git archive`, which
-applies `.gitattributes`, and every Nix unpacks a tarball the same way. Git
-inputs do not: Nix 2.34 on Navi leaves `packages/mobile/android/gradlew.bat`
-(`eol=crlf`) with LF endings and Lix on Cedar converts it, so the same commit
-locked to two NAR hashes and Cedar refused the lock.
+The fork checks Windows scripts out with LF (its `git-input-eol` commit). Nix
+leaves `eol=crlf` files with LF in a Git input and Lix on Cedar converts them, so
+a CRLF rule locks one commit to two NAR hashes and Cedar refuses the lock.
 
 To move it: change the tag in the URL, run
 `nix flake lock --update-input openchamber`, and build `.#openchamber`. A hash
@@ -47,7 +48,7 @@ run: a release is a rebase on the fork, never a lock bump here.
   has none. The Android build runs the same script on the real APK tree.
 - `scripts/assert-openchamber-marker-coverage.mjs`, run by `just check`, fails
   when a change on the pinned tag has no `markers.json` entry or an entry names
-  no change on it. The tag's archive carries no history, so this reads the
+  no change on it. The pinned source carries no history, so this reads the
   commits from the fork (a shallow fetch of only the commits above the release)
   and cannot run in the flake checks' sandbox.
 - The package's own tests (`--help`, a foreground serve that answers 200) run as

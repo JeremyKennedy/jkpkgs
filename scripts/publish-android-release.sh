@@ -24,8 +24,8 @@ fi
 
 fork=$(node -e '
 const node = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).nodes.openchamber;
-const tag = /\/archive\/(.+)\.tar\.gz$/.exec(node.original.url);
-if (!tag) throw new Error(`openchamber is not pinned to a fork tag archive: ${node.original.url}`);
+const tag = /^refs\/tags\/(.+)$/.exec(node.original.ref);
+if (!tag) throw new Error(`openchamber is not pinned to a fork tag: ${node.original.url} ref=${node.original.ref}`);
 console.log(`${tag[1]} (${node.locked.rev.slice(0, 10)})`);
 ' "$repo_root/flake.lock")
 

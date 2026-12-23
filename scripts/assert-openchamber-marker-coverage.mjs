@@ -3,7 +3,7 @@
 // packages/openchamber/markers.json, and every entry names a change on it.
 //
 // The patch queue enforced this by listing patches/*.patch; the fork keeps
-// its changes as commits, which the tag's archive does not carry, so the
+// its changes as commits, which the pinned source does not carry, so the
 // flake checks cannot see them. This script reads them from the fork: it
 // takes the tag from the openchamber input in flake.nix, fetches only the
 // commits above the release tag it is built on (a shallow, treeless fetch
@@ -12,7 +12,7 @@
 // change cannot reach a jkpkgs pull request unclassified.
 //
 // Usage: node scripts/assert-openchamber-marker-coverage.mjs [--repo <git url or path>]
-//   --repo defaults to the fork's public URL.
+//   --repo defaults to the fork over SSH, which needs read access to it.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,12 +22,12 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const repoAt = args.indexOf('--repo');
-const forkUrl = repoAt >= 0 ? args[repoAt + 1] : 'https://git.jeremyk.net/jeremy/openchamber.git';
+const forkUrl = repoAt >= 0 ? args[repoAt + 1] : 'ssh://forgejo@git.jeremyk.net/jeremy/openchamber.git';
 
 const flake = fs.readFileSync(path.join(repoRoot, 'flake.nix'), 'utf8');
-const pin = /jeremy\/openchamber\/archive\/(jk\/v(\d+\.\d+\.\d+)-\d+)\.tar\.gz/.exec(flake);
+const pin = /jeremy\/openchamber\.git\?ref=refs\/tags\/(jk\/v(\d+\.\d+\.\d+)-\d+)&/.exec(flake);
 if (!pin) {
-  console.error('error: flake.nix pins no jk/v<release>-<n> archive for openchamber');
+  console.error('error: flake.nix pins no jk/v<release>-<n> tag for openchamber');
   process.exit(1);
 }
 const [, tag, release] = pin;

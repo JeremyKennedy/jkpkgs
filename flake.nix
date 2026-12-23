@@ -24,9 +24,10 @@
   };
   inputs.openchamber = {
     # The build fork: an upstream release plus one commit per local change,
-    # pinned by its jk/v* tag's archive (packages/openchamber/README.md). The
-    # fork is public, so every consumer fetches it without credentials.
-    url = "https://git.jeremyk.net/jeremy/openchamber/archive/jk/v2.11.2-1.tar.gz";
+    # pinned by its jk/v* tag (packages/openchamber/README.md). Fetched over
+    # SSH like the other private inputs, so the fork does not have to be
+    # public; each builder needs read access to it.
+    url = "git+ssh://forgejo@git.jeremyk.net/jeremy/openchamber.git?ref=refs/tags/jk/v2.11.2-2&shallow=1";
     flake = false;
   };
   inputs.rust-overlay = {

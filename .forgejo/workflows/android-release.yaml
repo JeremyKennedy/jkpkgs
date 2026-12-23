@@ -68,12 +68,15 @@ jobs:
     container:
       image: runner:latest
       volumes:
+        # Read-only key for the fork alone: Nix fetches the pinned source over SSH.
+        - /run/agenix/openchamber_source_deploy_key:/run/secrets/openchamber_source_deploy_key:ro
         - /run/agenix/openchamber_android_signing:/run/secrets/openchamber_android_signing:ro
         # Gradle/Maven cache created by hosts/bee/default.nix; without it every
         # run re-downloads Gradle, AGP and the Maven artifacts.
         - /var/cache/forgejo-runner/openchamber-android:/cache/openchamber-android
     env:
       GRADLE_USER_HOME: /cache/openchamber-android/gradle
+      GIT_SSH_COMMAND: ssh -i /run/secrets/openchamber_source_deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=/tmp/forge_known_hosts -o StrictHostKeyChecking=yes
     steps:
       # Plain git against our own Forgejo; never actions/checkout, which fetches
       # from github.com on every run. Full history is required: versionCode is
@@ -96,6 +99,7 @@ jobs:
       - name: Prepare source tree
         run: |
           set -eu
+          echo 'git.jeremyk.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF6DJdpyEf13a3yHIEaX14VwcFAyYgsxFTHNkD1IBhpt' > /tmp/forge_known_hosts
           build_dir="${RUNNER_TEMP}/openchamber-android"
           rm -rf "$build_dir"
           bash scripts/prepare-android-tree.sh "$build_dir"
@@ -127,9 +131,12 @@ jobs:
     container:
       image: runner:latest
       volumes:
+        # Read-only key for the fork alone: Nix fetches the pinned source over SSH.
+        - /run/agenix/openchamber_source_deploy_key:/run/secrets/openchamber_source_deploy_key:ro
         - /var/cache/forgejo-runner/openchamber-android:/cache/openchamber-android
     env:
       GRADLE_USER_HOME: /cache/openchamber-android/gradle
+      GIT_SSH_COMMAND: ssh -i /run/secrets/openchamber_source_deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=/tmp/forge_known_hosts -o StrictHostKeyChecking=yes
     steps:
       - name: Checkout
         run: |
@@ -149,12 +156,13 @@ jobs:
       - name: Prepare source tree
         run: |
           set -eu
+          echo 'git.jeremyk.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF6DJdpyEf13a3yHIEaX14VwcFAyYgsxFTHNkD1IBhpt' > /tmp/forge_known_hosts
           build_dir="${RUNNER_TEMP}/openchamber-android-smoke"
           rm -rf "$build_dir"
           bash scripts/prepare-android-tree.sh "$build_dir"
           echo "BUILD_DIR=$build_dir" >> "$GITHUB_ENV"
 
-      # Debug signing needs no secret, so a fork PR can run this too.
+      # Debug signing needs no secret; the source key is mounted read-only.
       - name: Build debug APK
         run: |
           set -eu
