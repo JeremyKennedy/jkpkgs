@@ -27,7 +27,7 @@
     # pinned by its jk/v* tag (packages/openchamber/README.md). Fetched over
     # SSH like the other private inputs, so the fork does not have to be
     # public; each builder needs read access to it.
-    url = "git+ssh://forgejo@git.jeremyk.net/jeremy/openchamber.git?ref=refs/tags/jk/v2.11.2-3&shallow=1";
+    url = "git+ssh://forgejo@git.jeremyk.net/jeremy/openchamber.git?ref=refs/tags/jk/v2.12.0-1&shallow=1";
     flake = false;
   };
   inputs.rust-overlay = {
