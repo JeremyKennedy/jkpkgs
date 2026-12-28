@@ -61,9 +61,11 @@ package.overrideAttrs (
     # it so bundle:main resolves those imports.
     buildPhase =
       assert lib.hasInfix "cp -a packages/electron ./app/packages/electron" previousAttrs.buildPhase;
+      assert lib.hasInfix "ln -s \"$PWD/packages/web/scripts\" ./app/packages/web/scripts" previousAttrs.buildPhase;
+      assert lib.hasInfix "rm ./app/packages/web/scripts" previousAttrs.buildPhase;
       lib.replaceStrings
-        [ "cp -a packages/electron ./app/packages/electron" ]
-        [ "cp -a packages/electron ./app/packages/electron\n    cp -a packages/ui ./app/packages/ui" ]
+        [ "cp -a packages/electron ./app/packages/electron" "ln -s \"$PWD/packages/web/scripts\" ./app/packages/web/scripts" "rm ./app/packages/web/scripts" ]
+        [ "cp -a packages/electron ./app/packages/electron\n    cp -a packages/ui ./app/packages/ui" "cp -a packages/web/scripts ./app/packages/web/scripts" "rm -rf ./app/packages/web/scripts" ]
         previousAttrs.buildPhase;
     passthru = previousAttrs.passthru // {
       tests = previousAttrs.passthru.tests or { } // {
